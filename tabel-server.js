@@ -327,12 +327,17 @@ function projectTokenMatch(left, right) {
 function matchPerson(people, name) {
   const needle = compactName(name);
   if (!needle) return null;
-  const exact = people.find(person => compactName(person.name) === needle);
-  if (exact) return { person: exact, confidence: 1 };
+  const exact = people.filter(person => compactName(person.name) === needle);
+  if (exact.length) return exact.length === 1 ? { person: exact[0], confidence: 1 } : null;
+  const variants = value => {
+    const words = compactName(value).split(' ');
+    return words.length === 3 && /(?:OVICH|EVICH|OVYCH|EVYCH|ОВИЧ|ЕВИЧ|ОВНА|ЕВНА)$/.test(words[1])
+      ? [value, [words[0], words[2]].join(' ')] : [value];
+  };
   const ranked = people
-    .map(person => ({ person, confidence: nameSimilarity(person.name, name) }))
+    .map(person => ({ person, confidence: Math.max(...variants(person.name).flatMap(left => variants(name).map(right => nameSimilarity(left, right)))) }))
     .sort((a, b) => b.confidence - a.confidence);
-  return ranked[0]?.confidence >= 0.8 ? ranked[0] : null;
+  return ranked[0]?.confidence >= 0.8 && ranked[0].confidence - (ranked[1]?.confidence || 0) >= 0.06 ? ranked[0] : null;
 }
 
 function matchProject(projects, name) {
@@ -485,7 +490,8 @@ async function askOpenAi(record, attachment, reviewHint = '') {
   const calendarRule = record.kind === 'timesheet'
     ? `\nПравило года имеет приоритет: если год периода работы прямо не указан, используй текущий год ${currentTimesheetYear()}. Не определяй год по имени файла, дате подписи или отправки. Явно указанный год работ сохраняй. Для недели на границе декабря и января сохраняй календарный переход.`
     : '';
-  const content = [{ type: 'input_text', text: `${aiInstructions(record)}${signaturePrompt}${sharedPrompt}${reviewHint}${calendarRule}\n\nПодпись к сообщению: ${record.source?.caption || 'нет'}` }];
+  const headerRule = record.kind === 'timesheet' ? '\nПрочитай текст над таблицей, включая строки вида «Имя — 60st». Всегда верни личные итоги из шапки в employeeTotals: [{"personName":"имя","hours":60}]. Если дневные значения даны суммарно по бригаде, а личные часы по дням не указаны, не размножай общие значения по людям: верни layout: "crew_totals", employeeTotals и пустые entries. Если указано несколько объектов, не приписывай все часы одному объекту без подтверждения.' : '';
+  const content = [{ type: 'input_text', text: `${aiInstructions(record)}${signaturePrompt}${sharedPrompt}${headerRule}${reviewHint}${calendarRule}\n\nПодпись к сообщению: ${record.source?.caption || 'нет'}` }];
   if (attachment) {
     const dataUrl = `data:${attachment.mimeType};base64,${attachment.bytes.toString('base64')}`;
     if (attachment.mimeType.startsWith('image/')) content.push({ type: 'input_image', image_url: dataUrl, detail: 'high' });
@@ -590,6 +596,13 @@ function buildAiDraft(state, record, analysis) {
       entriesByMonth.set(month, bucket);
     };
     const expanded = expandSharedTimesheet(analysis);
+    draft.employeeTotals = (Array.isArray(analysis.employeeTotals) ? analysis.employeeTotals : []).slice(0, 100)
+      .filter(row => typeof row?.personName === 'string' && row.personName.trim() && Number(row.hours) > 0 && Number(row.hours) <= 744)
+      .map(row => ({ personName: row.personName.slice(0, 160), hours: Number(row.hours), personId: matchPerson(state.people || [], row.personName)?.person.id || '' }));
+    if (analysis.layout === 'crew_totals') {
+      draft.warnings.push('В документе только общие часы по дням: подтвердите распределение по сотрудникам и объектам.');
+      expanded.rows = [];
+    }
     if (expanded.warning) draft.warnings.push(expanded.warning);
     draft.sharedSchedule = analysis.layout === 'shared_schedule';
     for (const row of expanded.rows) {
@@ -873,6 +886,7 @@ async function processTelegramIncoming(recordId, manual = false) {
           const count = draft => Object.values(draft.monthEntries || {}).flat().length;
           const secondReady = isReadyDraft({ ...latestRecord, ai: secondDraft });
           if (secondDraft.projectId === firstDraft.projectId && (count(secondDraft) > count(firstDraft)
+            || (count(firstDraft) === 0 && (secondDraft.employeeTotals?.length || 0) > (firstDraft.employeeTotals?.length || 0))
             || (secondReady && count(secondDraft) === count(firstDraft)))) analysis = retry;
         } catch (error) {
           console.warn('Timesheet review retry failed', error.name);
