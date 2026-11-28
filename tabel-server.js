@@ -331,8 +331,13 @@ function matchPerson(people, name) {
   if (exact.length) return exact.length === 1 ? { person: exact[0], confidence: 1 } : null;
   const variants = value => {
     const words = compactName(value).split(' ');
-    return words.length === 3 && /(?:OVICH|EVICH|OVYCH|EVYCH|ОВИЧ|ЕВИЧ|ОВНА|ЕВНА)$/.test(words[1])
-      ? [value, [words[0], words[2]].join(' ')] : [value];
+    const canonical = words.map(word => ({ ANDREY: 'ANDREI', DZIANIS: 'DENIS' })[word] || word);
+    // Keep a surname with a patronymic-like suffix.
+    const withoutPatronymic = canonical.length === 3
+      ? canonical.filter((word, index) => !(index > 0 && /(?:OVICH|EVICH|OVYCH|EVYCH|ОВИЧ|ЕВИЧ|ОВНА|ЕВНА)$/.test(word)
+        && (index === 1 || /^(?:STANISLAV|СТАНИСЛАВ)/.test(word))))
+      : canonical;
+    return [value, canonical.join(' '), withoutPatronymic.join(' ')];
   };
   const ranked = people
     .map(person => ({ person, confidence: Math.max(...variants(person.name).flatMap(left => variants(name).map(right => nameSimilarity(left, right)))) }))
@@ -655,7 +660,7 @@ function buildAiDraft(state, record, analysis) {
       draft.learnedSharedSchedule = true;
       draft.warnings = [];
     }
-    const recognized = new Set(Object.values(draft.monthEntries).flat().map(entry => compactName(entry.personName)));
+    const recognized = new Set([...Object.values(draft.monthEntries).flat(), ...draft.employeeTotals.filter(row => row.personId)].map(entry => compactName(entry.personName)));
     draft.excludedPeople = [...new Set(draft.excludedPeople.filter(name => {
       if (recognized.has(compactName(name))) return false;
       return !matchPerson(state.people || [], name);
