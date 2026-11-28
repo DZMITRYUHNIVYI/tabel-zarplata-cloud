@@ -3068,9 +3068,10 @@
       if (draft.month && Array.isArray(draft.employeeTotals)) {
         const rows = reviewMonthEntries[draft.month] ||= [];
         for (const row of draft.employeeTotals) {
-          if (getPerson(row.personId) && !rows.some(entry => entry.personId === row.personId)) {
-            rows.push({ personId: row.personId, personName: row.personName, hours: [] });
-          }
+          const personId = getPerson(row.personId) ? row.personId : '';
+          const existing = personId && rows.find(entry => entry.personId === personId);
+          if (existing) existing.sourceName ||= row.personName;
+          else rows.push({ personId, personName: row.personName, sourceName: row.personName, hours: [] });
         }
       }
       renderInboxReview();
@@ -3140,7 +3141,7 @@
         const rows = reviewMonthEntries[month].map((entry, index) => {
           const choices = peopleAlphabetically().map(person => `<option value="${escapeHtml(person.id)}" ${person.id === entry.personId ? 'selected' : ''}>${escapeHtml(person.name)}</option>`).join('');
           const cells = Array.from({ length: count }, (_, day) => `<td><input data-review-day="${day}" type="number" min="0" max="24" step="0.25" value="${num(entry.hours?.[day]) || ''}" aria-label="${day + 1} число" style="width:58px;min-width:58px"></td>`).join('');
-          return `<tr data-review-row data-month="${escapeHtml(month)}" data-row="${index}"><td><select data-review-person aria-label="Сотрудник" style="min-width:180px"><option value="">Выберите сотрудника</option>${choices}</select></td>${cells}<td><button type="button" onclick="removeReviewPerson('${escapeHtml(month)}',${index})">Убрать</button></td></tr>`;
+          return `<tr data-review-row data-month="${escapeHtml(month)}" data-row="${index}"><td><select data-review-person aria-label="Сотрудник" style="min-width:180px"><option value="">Выберите сотрудника</option>${choices}</select>${entry.sourceName ? `<small style="display:block;white-space:normal">${escapeHtml(entry.sourceName)}</small>` : ''}</td>${cells}<td><button type="button" onclick="removeReviewPerson('${escapeHtml(month)}',${index})">Убрать</button></td></tr>`;
         }).join('');
         return `<h3>${escapeHtml(monthDisplay(month))}</h3><div class="table-wrap"><table><thead><tr><th>Сотрудник</th>${Array.from({ length: count }, (_, i) => `<th>${i + 1}</th>`).join('')}<th></th></tr></thead><tbody>${rows || `<tr><td colspan="${count + 2}">Сотрудники не добавлены</td></tr>`}</tbody></table></div><div class="toolbar" style="justify-content:flex-start;margin:8px 0 16px"><select id="review-add-${escapeHtml(month)}" aria-label="Добавить сотрудника" style="max-width:300px"><option value="">Выберите сотрудника</option>${options}</select><button type="button" onclick="addReviewPerson('${escapeHtml(month)}')">Добавить сотрудника</button></div>`;
       }).join('');

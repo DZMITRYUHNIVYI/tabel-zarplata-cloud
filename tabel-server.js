@@ -603,7 +603,16 @@ function buildAiDraft(state, record, analysis) {
     const expanded = expandSharedTimesheet(analysis);
     draft.employeeTotals = (Array.isArray(analysis.employeeTotals) ? analysis.employeeTotals : []).slice(0, 100)
       .filter(row => typeof row?.personName === 'string' && row.personName.trim() && Number(row.hours) > 0 && Number(row.hours) <= 744)
-      .map(row => ({ personName: row.personName.slice(0, 160), hours: Number(row.hours), personId: matchPerson(state.people || [], row.personName)?.person.id || '' }));
+      .map(row => {
+        const alias = compactName(row.personName);
+        const confirmed = new Set((state.telegram?.inbox || []).filter(item => draft.projectId && item.id !== record.id
+          && item.kind === 'timesheet' && item.status === 'applied' && item.ai?.projectId === draft.projectId)
+          .flatMap(item => Object.values(item.reviewHistory?.at(-1)?.corrected || {}).flat())
+          .filter(entry => alias && compactName(entry.sourceName) === alias && (state.people || []).some(person => person.id === entry.personId))
+          .map(entry => entry.personId));
+        return { personName: row.personName.slice(0, 160), hours: Number(row.hours),
+          personId: confirmed.size === 1 ? [...confirmed][0] : confirmed.size ? '' : matchPerson(state.people || [], row.personName)?.person.id || '' };
+      });
     if (analysis.layout === 'crew_totals') {
       draft.warnings.push('В документе только общие часы по дням: подтвердите распределение по сотрудникам и объектам.');
       expanded.rows = [];
