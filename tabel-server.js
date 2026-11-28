@@ -496,7 +496,8 @@ async function askOpenAi(record, attachment, reviewHint = '') {
     ? `\nПравило года имеет приоритет: если год периода работы прямо не указан, используй текущий год ${currentTimesheetYear()}. Не определяй год по имени файла, дате подписи или отправки. Явно указанный год работ сохраняй. Для недели на границе декабря и января сохраняй календарный переход.`
     : '';
   const headerRule = record.kind === 'timesheet' ? '\nПрочитай текст над таблицей, включая строки вида «Имя — 60st». Всегда верни личные итоги из шапки в employeeTotals: [{"personName":"имя","hours":60}]. Если дневные значения даны суммарно по бригаде, а личные часы по дням не указаны, не размножай общие значения по людям: верни layout: "crew_totals", employeeTotals и пустые entries. Если указано несколько объектов, не приписывай все часы одному объекту без подтверждения.' : '';
-  const content = [{ type: 'input_text', text: `${aiInstructions(record)}${signaturePrompt}${sharedPrompt}${headerRule}${reviewHint}${calendarRule}\n\nПодпись к сообщению: ${record.source?.caption || 'нет'}` }];
+  const individualRule = record.kind === 'timesheet' ? '\nЕсли у каждого сотрудника есть собственная строка с числами под датами, это индивидуальный табель, даже если справа или в шапке есть итоги. Заполни entries и dailyHours для каждой строки; последний столбец «Итого» не является днём. Не используй crew_totals или shared_schedule для такой таблицы. Перед ответом убедись: если в summary сказано, что личные часы по дням указаны, entries не должны быть пустыми.' : '';
+  const content = [{ type: 'input_text', text: `${aiInstructions(record)}${signaturePrompt}${sharedPrompt}${headerRule}${individualRule}${reviewHint}${calendarRule}\n\nПодпись к сообщению: ${record.source?.caption || 'нет'}` }];
   if (attachment) {
     const dataUrl = `data:${attachment.mimeType};base64,${attachment.bytes.toString('base64')}`;
     if (attachment.mimeType.startsWith('image/')) content.push({ type: 'input_image', image_url: dataUrl, detail: 'high' });
@@ -614,8 +615,13 @@ function buildAiDraft(state, record, analysis) {
           personId: confirmed.size === 1 ? [...confirmed][0] : confirmed.size ? '' : matchPerson(state.people || [], row.personName)?.person.id || '' };
       });
     if (analysis.layout === 'crew_totals') {
-      draft.warnings.push('В документе только общие часы по дням: подтвердите распределение по сотрудникам и объектам.');
-      expanded.rows = [];
+      if (expanded.rows.some(row => row?.dailyHours?.length)) {
+        draft.warnings.push('ИИ указал общий график, но вернул личные часы. Сверьте эти строки с оригиналом.');
+        expanded.rows = expanded.rows.filter(row => Array.isArray(row?.dailyHours) && row.dailyHours.length);
+      } else {
+        draft.warnings.push('В документе только общие часы по дням: подтвердите распределение по сотрудникам и объектам.');
+        expanded.rows = [];
+      }
     }
     if (expanded.warning) draft.warnings.push(expanded.warning);
     draft.sharedSchedule = analysis.layout === 'shared_schedule';
