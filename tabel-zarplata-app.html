@@ -3007,7 +3007,10 @@
           : chatSetup || `<div class="row-actions">${canProcess ? `<button onclick="processTelegramIncoming('${item.id}')">${item.status === 'failed' ? 'Повторить ИИ' : 'Распознать ИИ'}</button>` : ''}${reviewButton}${failedMandateSource}${canApply ? `<button class="good" onclick="applyTelegramIncoming('${item.id}')">Внести</button>` : ''}<button class="danger" onclick="rejectTelegramIncoming('${item.id}')">Исключить</button></div>`;
         const actions = showDeletedInbox ? `<button data-inbox-restore="${escapeHtml(item.id)}">Восстановить</button>` : `${regularActions}<button class="danger" data-inbox-hide="${escapeHtml(item.id)}">Удалить</button>`;
         const statusText = item.autoApplied ? 'Внесено автоматически' : incomingStatusText(item.status);
-        return [incomingKindText(item.kind), escapeHtml(item.source?.chatTitle || 'Telegram'), escapeHtml(item.source?.fileName || item.source?.caption || 'Сообщение'), escapeHtml(incomingSummary(item)), `<span class="status ${incomingStatusClass(item.status)}">${statusText}</span>`, received, actions];
+        const errorDetails = item.status === 'failed' && item.error
+          ? `<details><summary>Причина ошибки</summary><div style="white-space:normal;overflow-wrap:anywhere;max-width:260px">${escapeHtml(item.error)}</div></details>`
+          : '';
+        return [incomingKindText(item.kind), escapeHtml(item.source?.chatTitle || 'Telegram'), escapeHtml(item.source?.fileName || item.source?.caption || 'Сообщение'), escapeHtml(incomingSummary(item)), `<span class="status ${incomingStatusClass(item.status)}">${statusText}</span>${errorDetails}`, received, actions];
       });
       tableTarget.innerHTML = table(['Тип', 'Чат', 'Источник', 'Результат ИИ', 'Статус', 'Получено', ''], rows, 'Входящих сообщений из Telegram пока нет');
       tableTarget.querySelectorAll('button[data-inbox-review]').forEach(button => {
