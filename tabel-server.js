@@ -649,12 +649,11 @@ function buildAiDraft(state, record, analysis) {
         addDay(item, item?.hours, false);
       }
       for (const item of Array.isArray(row.attendanceDays) ? row.attendanceDays : []) addDay(item, 0, true);
-      const statedTotal = Number(row?.totalHours) || 0;
+      const headerTotals = draft.employeeTotals.filter(entry => entry.personId === match.person.id);
+      const statedTotal = Number(row?.totalHours) || (headerTotals.length === 1 ? headerTotals[0].hours : 0);
       const extractedTotal = [...rowMonths.values()].flat().reduce((total, value) => total + value, 0);
       if (statedTotal > 0 && Math.abs(statedTotal - extractedTotal) > 0.1) {
-        draft.excludedPeople.push(String(row.personName));
-        draft.warnings.push(`Сумма часов не совпала у ${match.person.name}.`);
-        continue;
+        draft.warnings.push(`${match.person.name}: распознано ${Number(extractedTotal.toFixed(2))} ч по дням, в итоге указано ${statedTotal} ч.`);
       }
       rowMonths.forEach((hours, month) => addEntry(month, match.person, hours));
     }
