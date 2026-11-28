@@ -3000,12 +3000,11 @@
           ? `<div class="row-actions"><select id="telegram-chat-${item.id}"><option value="timesheet">Табели</option><option value="salary_advance">Личные авансы</option><option value="company_funds">Рабочие деньги и чеки</option><option value="compensation">Компенсации</option><option value="mandate">Мандаты</option><option value="russo">Руссо: выплаты</option><option value="approval">Подтверждения</option></select><button class="good" onclick="configureTelegramChat('${item.id}')">Назначить чат</button></div>`
           : '';
         const canProcess = ['received', 'failed'].includes(item.status) && !['unconfigured', 'russo', 'approval'].includes(item.kind);
-        const reviewButton = item.status === 'needs_review' && item.kind === 'mandate' && item.source?.localFile
-          ? `<a class="button" target="_blank" rel="noopener" href="${CLOUD_API.replace(/\/api\/state$/, '')}/api/telegram/source/${encodeURIComponent(item.id)}">Открыть оригинал</a>`
-          : item.status === 'needs_review' && item.kind !== 'mandate' ? `<button data-inbox-review="${item.id}">Проверить</button>` : '';
+        const reviewButton = item.status === 'needs_review' ? `<button data-inbox-review="${escapeHtml(item.id)}">Проверить</button>` : '';
+        const failedMandateSource = item.kind === 'mandate' && item.status === 'failed' && item.source?.localFile ? `<a class="button" target="_blank" rel="noopener" href="${CLOUD_API.replace(/\/api\/state$/, '')}/api/telegram/source/${encodeURIComponent(item.id)}">Открыть оригинал</a>` : '';
         const regularActions = item.status === 'applied' || item.status === 'rejected'
           ? ''
-          : chatSetup || `<div class="row-actions">${canProcess ? `<button onclick="processTelegramIncoming('${item.id}')">${item.status === 'failed' ? 'Повторить ИИ' : 'Распознать ИИ'}</button>` : ''}${reviewButton}${canApply ? `<button class="good" onclick="applyTelegramIncoming('${item.id}')">Внести</button>` : ''}<button class="danger" onclick="rejectTelegramIncoming('${item.id}')">Исключить</button></div>`;
+          : chatSetup || `<div class="row-actions">${canProcess ? `<button onclick="processTelegramIncoming('${item.id}')">${item.status === 'failed' ? 'Повторить ИИ' : 'Распознать ИИ'}</button>` : ''}${reviewButton}${failedMandateSource}${canApply ? `<button class="good" onclick="applyTelegramIncoming('${item.id}')">Внести</button>` : ''}<button class="danger" onclick="rejectTelegramIncoming('${item.id}')">Исключить</button></div>`;
         const actions = showDeletedInbox ? `<button data-inbox-restore="${escapeHtml(item.id)}">Восстановить</button>` : `${regularActions}<button class="danger" data-inbox-hide="${escapeHtml(item.id)}">Удалить</button>`;
         const statusText = item.autoApplied ? 'Внесено автоматически' : incomingStatusText(item.status);
         return [incomingKindText(item.kind), escapeHtml(item.source?.chatTitle || 'Telegram'), escapeHtml(item.source?.fileName || item.source?.caption || 'Сообщение'), escapeHtml(incomingSummary(item)), `<span class="status ${incomingStatusClass(item.status)}">${statusText}</span>`, received, actions];
@@ -3035,6 +3034,7 @@
         target.innerHTML = '';
         return;
       }
+      if (item.kind === 'mandate') { renderMandateReview(item, target); return; }
       const draft = item.ai || {};
       const people = peopleAlphabetically();
       const projects = projectsAlphabetically();
@@ -3064,6 +3064,31 @@
       reviewMonthEntries = JSON.parse(JSON.stringify(source));
       renderInboxReview();
       byId('inboxReviewPanel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+    function renderMandateReview(item, target) {
+      const draft = item.ai || {};
+      const matches = peopleAlphabetically().filter(person => String(person.name || '').trim().toLocaleLowerCase() === String(draft.personName || '').trim().toLocaleLowerCase() && draft.personName);
+      const options = peopleAlphabetically().map(person => `<option value="${escapeHtml(person.id)}" ${matches.length === 1 && matches[0].id === person.id ? 'selected' : ''}>${escapeHtml(person.name)}</option>`).join('');
+      const source = item.source?.localFile ? `<a class="button" target="_blank" rel="noopener" href="${CLOUD_API.replace(/\/api\/state$/, '')}/api/telegram/source/${encodeURIComponent(item.id)}">Открыть оригинал</a>` : '';
+      target.innerHTML = `<div class="panel"><div class="panel-head"><h3>Проверка мандата</h3><div class="toolbar">${source}<button type="button" onclick="closeTelegramReview()">Закрыть</button></div></div><div class="panel-body"><p>${escapeHtml(draft.summary || 'Проверьте документ и заполните поля.')}</p><div class="form-grid"><div><label>Номер</label><input id="reviewMandateNumber" value="${escapeHtml(draft.number || '')}"></div><div><label>Госномер</label><input id="reviewMandatePlate" value="${escapeHtml(draft.plate || '')}"></div><div><label>Город</label><input id="reviewMandateCity" value="${escapeHtml(draft.city || '')}"></div><div><label>Сотрудник</label><select id="reviewMandatePerson"><option value="">Не определён</option>${options}</select><small>${escapeHtml(draft.personName || '')}</small></div><div><label>Дата нарушения</label><input id="reviewMandateViolation" type="date" value="${escapeHtml(draft.violation || '')}"></div><div><label>Срок оплаты</label><input id="reviewMandateDeadline" type="date" value="${escapeHtml(draft.deadline || '')}"></div><div><label>Сумма</label><input id="reviewMandateAmount" type="number" min="0" step="0.01" value="${num(draft.amount) || ''}"></div><div><label>Валюта</label><input id="reviewMandateCurrency" value="${escapeHtml(draft.currency || 'EUR')}"></div><div class="wide"><label>Заметка</label><textarea id="reviewMandateNotes">${escapeHtml(draft.summary || '')}</textarea></div></div><div class="toolbar" style="margin-top:12px"><button type="button" class="good" data-confirm-mandate="${escapeHtml(item.id)}">Создать карточку</button></div></div></div>`;
+    }
+    function saveMandateReview(id) {
+      const item = state.telegram?.inbox?.find(record => record.id === id);
+      if (!item || item.kind !== 'mandate' || item.status !== 'needs_review') return;
+      const number = byId('reviewMandateNumber').value.trim();
+      const plate = byId('reviewMandatePlate').value.trim();
+      const amount = Number(byId('reviewMandateAmount').value);
+      const currency = byId('reviewMandateCurrency').value.trim().toUpperCase();
+      if ((!number && !plate) || !Number.isFinite(amount) || amount <= 0 || !/^[A-Z]{3}$/.test(currency)) return alert('Укажите номер мандата или госномер, сумму больше нуля и валюту из трёх букв.');
+      if (state.mandates.some(mandate => mandate.sourceIncomingId === item.id || (number && String(mandate.number || '').trim().toLocaleLowerCase() === number.toLocaleLowerCase()))) return alert('Возможный повтор: карточка с таким номером или источником уже существует.');
+      const person = getPerson(byId('reviewMandatePerson').value);
+      const corrected = { number, plate, city: byId('reviewMandateCity').value.trim(), violation: byId('reviewMandateViolation').value, deadline: byId('reviewMandateDeadline').value, amount, currency, personId: person?.id || '', personName: person?.name || '', notes: byId('reviewMandateNotes').value.trim() };
+      state.mandates.push({ id: uid(), ...corrected, processing: 'new', payment: 'unpaid', createdAt: new Date().toISOString(), source: 'Telegram', sourceIncomingId: item.id });
+      item.reviewHistory = Array.isArray(item.reviewHistory) ? item.reviewHistory : [];
+      item.reviewHistory.push({ at: new Date().toISOString(), original: JSON.parse(JSON.stringify(item.ai || {})), corrected });
+      item.status = 'applied'; item.appliedAt = new Date().toISOString();
+      activeInboxReviewId = null;
+      render();
     }
     function closeTelegramReview() {
       activeInboxReviewId = null;
@@ -4527,6 +4552,10 @@ ${worksheets}
       const restore = event.target.closest('[data-inbox-restore]');
       if (hide) setInboxHidden(hide.dataset.inboxHide, true);
       if (restore) setInboxHidden(restore.dataset.inboxRestore, false);
+    });
+    byId('inboxReviewPanel').addEventListener('click', event => {
+      const button = event.target.closest('[data-confirm-mandate]');
+      if (button) saveMandateReview(button.dataset.confirmMandate);
     });
     byId('newSheetBtn').addEventListener('click', startNewSheet);
     byId('cancelNewSheetBtn').addEventListener('click', cancelNewSheet);

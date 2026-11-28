@@ -41,5 +41,18 @@ test('review edits hours, adds an employee and refuses conflicting existing hour
     assert.equal(result.timesheets[0].entries.find(row => row.personId === 'p1').hours[0], 8);
     assert.equal(result.timesheets[0].entries.find(row => row.personId === 'p2').hours[1], 7.5);
     assert.equal(result.telegram.inbox[0].reviewHistory.length, 1);
+    result.telegram.inbox.push({ id: 'mandate1', kind: 'mandate', status: 'needs_review', source: { chatTitle: 'Мандаты' }, ai: { documentType: 'mandate', number: 'SYNTHETIC-1', plate: 'TEST', amount: 50, currency: 'EUR' } });
+    const insert = await fetch(`${base}/api/state`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...result, _clientBaseRevision: result._serverRevision }) });
+    assert.equal(insert.status, 200);
+    await page.locator('#inboxRefreshBtn').click();
+    await page.locator('[data-inbox-review="mandate1"]').click();
+    await page.locator('#reviewMandatePerson').selectOption('p1');
+    await page.locator('[data-confirm-mandate="mandate1"]').click();
+    await page.waitForTimeout(1000);
+    const completed = (await (await fetch(`${base}/api/state`)).json()).state;
+    assert.equal(completed.mandates[0].number, 'SYNTHETIC-1');
+    assert.equal(completed.mandates[0].personId, 'p1');
+    assert.equal(completed.mandates[0].payment, 'unpaid');
+    assert.equal(completed.mandates[0].sourceIncomingId, 'mandate1');
   } finally { if (browser) await browser.close(); server.kill(); }
 });
