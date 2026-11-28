@@ -231,6 +231,13 @@ function writeState(payload) {
   fs.writeFileSync(TEMP_FILE, JSON.stringify(nextState, null, 2), 'utf8');
   fs.copyFileSync(TEMP_FILE, STATE_FILE);
   fs.unlinkSync(TEMP_FILE);
+  const previousInbox = new Map((current?.telegram?.inbox || []).map(item => [item.id, item]));
+  for (const item of nextState.telegram?.inbox || []) {
+    const before = previousInbox.get(item.id);
+    if (item.kind === 'mandate' && item.status === 'received' && item.source?.fileId && before?.kind === 'unconfigured') {
+      setImmediate(() => queueTelegramProcessing(item.id));
+    }
+  }
   return { ok: true, revision: revisionOf(nextState), savedAt: nextState._savedAt, stats: stateStats(nextState) };
 }
 
@@ -757,6 +764,15 @@ async function processTelegramIncoming(recordId) {
     const latest = fs.existsSync(STATE_FILE) ? readJson(STATE_FILE) : null;
     const latestRecord = latest?.telegram?.inbox?.find(item => item.id === recordId);
     if (!latest || !latestRecord) throw new Error('Сообщение изменилось во время обработки.');
+    if (latestRecord.kind === 'mandate') {
+      if (!attachment) throw new Error('Сообщение не содержит доступного документа или фотографии.');
+      latestRecord.source.localFile = path.basename(attachment.filePath);
+      latestRecord.status = 'needs_review';
+      latestRecord.processedAt = new Date().toISOString();
+      latestRecord.ai = { summary: 'Оригинал сохранён. Требуется проверка и создание карточки мандата.' };
+      writeSystemState(latest);
+      return { ok: true, status: latestRecord.status, record: latestRecord };
+    }
     const analysis = await askOpenAi(latestRecord, attachment);
     if (latestRecord.autoApplied && !rollbackTimesheetApplication(latest, latestRecord)) {
       throw new Error('Не удалось безопасно откатить предыдущий автоматический расчёт этого табеля.');
@@ -815,7 +831,7 @@ function recoverInterruptedAiProcessing() {
 
 function messageKind(state, chatId) {
   const config = (state.telegram?.chats || []).find(chat => String(chat.chatId) === String(chatId));
-  return ['timesheet', 'salary_advance', 'company_funds', 'advance', 'receipt', 'compensation', 'approval', 'russo'].includes(config?.purpose) ? config.purpose : 'unconfigured';
+  return ['timesheet', 'salary_advance', 'company_funds', 'advance', 'receipt', 'compensation', 'approval', 'russo', 'mandate'].includes(config?.purpose) ? config.purpose : 'unconfigured';
 }
 
 function appendTelegramIncoming(update) {

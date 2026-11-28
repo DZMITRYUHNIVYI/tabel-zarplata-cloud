@@ -1779,6 +1779,7 @@
     let tableSumSelection = null;
     let isSelectingTableSum = false;
     let activeInboxReviewId = null;
+    let reviewMonthEntries = {};
     let showDeletedInbox = false;
 
     function applyUiZoom(value) {
@@ -1894,10 +1895,16 @@
         chats.push({ chatId: russoIds[0], title: 'Russo', purpose: 'russo' });
         changed = true;
       }
+      const mandateTitles = new Set(['мандаты', 'мандат', 'mandaty', 'mandat', 'mandat manager']);
+      const mandateIds = [...new Set(inbox.filter(item => mandateTitles.has(String(item.source?.chatTitle || '').trim().toLocaleLowerCase()) && item.source?.chatId).map(item => String(item.source.chatId)))];
+      if (mandateIds.length === 1 && !chats.some(chat => String(chat.chatId) === mandateIds[0]) && !chats.some(chat => chat.purpose === 'mandate')) {
+        chats.push({ chatId: mandateIds[0], title: 'Мандаты', purpose: 'mandate' });
+        changed = true;
+      }
       inbox.forEach(item => {
         if (item.kind !== 'unconfigured' || !item.source?.chatId) return;
         const chat = chats.find(candidate => String(candidate.chatId) === String(item.source.chatId));
-        if (chat && ['russo', 'approval'].includes(chat.purpose)) { item.kind = chat.purpose; changed = true; }
+        if (chat && ['russo', 'approval', 'mandate'].includes(chat.purpose)) { item.kind = chat.purpose; changed = true; }
       });
       return changed;
     }
@@ -2946,7 +2953,7 @@
       byId('settledSummary').textContent = settlementSummary(settled);
     }
     function incomingKindText(kind) {
-      return ({ timesheet: 'Табель', salary_advance: 'Личный аванс', company_funds: 'Рабочие деньги и чеки', company_advance: 'Выдача рабочих денег', advance: 'Аванс', receipt: 'Чек по рабочим деньгам', compensation: 'Компенсация', russo: 'Руссо: выплаты', approval: 'Подтверждения', unconfigured: 'Чат не назначен' })[kind] || 'Не определено';
+      return ({ timesheet: 'Табель', salary_advance: 'Личный аванс', company_funds: 'Рабочие деньги и чеки', company_advance: 'Выдача рабочих денег', advance: 'Аванс', receipt: 'Чек по рабочим деньгам', compensation: 'Компенсация', russo: 'Руссо: выплаты', approval: 'Подтверждения', mandate: 'Мандаты', unconfigured: 'Чат не назначен' })[kind] || 'Не определено';
     }
     function incomingStatusText(status) {
       return ({ received: 'Получено', processing: 'ИИ обрабатывает', ready: 'Готово к проверке', needs_review: 'Нужна проверка', applied: 'Внесено', rejected: 'Исключено', failed: 'Ошибка обработки' })[status] || 'Ожидает';
@@ -2959,6 +2966,7 @@
     }
     function incomingSummary(item) {
       const draft = item.ai || {};
+      if (item.kind === 'mandate') return draft.summary || 'Документ мандата ожидает сохранения';
       if (item.kind === 'russo') return item.reaction ? 'Реакция сохранена; выплата автоматически не отмечена' : 'Обработка выплат Russo ещё не подключена';
       if (item.kind === 'approval') return 'Сообщение группы подтверждений';
       if (item.kind === 'timesheet') {
@@ -2989,10 +2997,12 @@
         const received = item.receivedAt ? new Date(item.receivedAt).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' }) : '';
         const canApply = item.status === 'ready';
         const chatSetup = item.kind === 'unconfigured'
-          ? `<div class="row-actions"><select id="telegram-chat-${item.id}"><option value="timesheet">Табели</option><option value="salary_advance">Личные авансы</option><option value="company_funds">Рабочие деньги и чеки</option><option value="compensation">Компенсации</option><option value="russo">Руссо: выплаты</option><option value="approval">Подтверждения</option></select><button class="good" onclick="configureTelegramChat('${item.id}')">Назначить чат</button></div>`
+          ? `<div class="row-actions"><select id="telegram-chat-${item.id}"><option value="timesheet">Табели</option><option value="salary_advance">Личные авансы</option><option value="company_funds">Рабочие деньги и чеки</option><option value="compensation">Компенсации</option><option value="mandate">Мандаты</option><option value="russo">Руссо: выплаты</option><option value="approval">Подтверждения</option></select><button class="good" onclick="configureTelegramChat('${item.id}')">Назначить чат</button></div>`
           : '';
         const canProcess = ['received', 'failed'].includes(item.status) && !['unconfigured', 'russo', 'approval'].includes(item.kind);
-        const reviewButton = item.status === 'needs_review' ? `<button data-inbox-review="${item.id}">Проверить</button>` : '';
+        const reviewButton = item.status === 'needs_review' && item.kind === 'mandate' && item.source?.localFile
+          ? `<a class="button" target="_blank" rel="noopener" href="${CLOUD_API.replace(/\/api\/state$/, '')}/api/telegram/source/${encodeURIComponent(item.id)}">Открыть оригинал</a>`
+          : item.status === 'needs_review' && item.kind !== 'mandate' ? `<button data-inbox-review="${item.id}">Проверить</button>` : '';
         const regularActions = item.status === 'applied' || item.status === 'rejected'
           ? ''
           : chatSetup || `<div class="row-actions">${canProcess ? `<button onclick="processTelegramIncoming('${item.id}')">${item.status === 'failed' ? 'Повторить ИИ' : 'Распознать ИИ'}</button>` : ''}${reviewButton}${canApply ? `<button class="good" onclick="applyTelegramIncoming('${item.id}')">Внести</button>` : ''}<button class="danger" onclick="rejectTelegramIncoming('${item.id}')">Исключить</button></div>`;
@@ -3037,21 +3047,21 @@
         ? `<div><label>Периоды внесения</label><div class="field-static">${timesheetMonths.map(month => escapeHtml(month)).join(', ')}</div></div>`
         : `<div><label>Месяц табеля</label><input id="telegramReviewMonth" type="month" value="${escapeHtml(draft.month || '')}"></div>`;
       const companyType = item.kind === 'company_funds' ? `<div><label>Тип операции</label><select id="telegramReviewDocumentType"><option value="unknown" ${draft.documentType === 'unknown' ? 'selected' : ''}>Выберите тип</option><option value="company_advance" ${draft.documentType === 'company_advance' ? 'selected' : ''}>Выдача рабочих денег</option><option value="receipt" ${draft.documentType === 'receipt' ? 'selected' : ''}>Чек по рабочим деньгам</option></select></div>` : '';
-      const recognizedRows = (draft.entries || []).map(entry => {
-        const person = getPerson(entry.personId);
-        const total = (entry.hours || []).reduce((sum, value) => sum + num(value), 0);
-        return `<tr><td>${escapeHtml(person?.name || entry.personName || 'Не определён')}</td><td>${trimNumber(total, 2, true)}</td></tr>`;
-      }).join('');
       const signatureStatus = draft.signaturePresent
         ? `<p class="hint"><strong>Подпись ответственного:</strong> обнаружена${draft.signerName ? `, ${escapeHtml(draft.signerName)}` : ''}${draft.signerRole ? ` (${escapeHtml(draft.signerRole)})` : ''}.</p>`
         : `<p class="hint"><strong>Подпись ответственного:</strong> не обнаружена. Такой табель требует вашего подтверждения.</p>`;
       const timesheetDetails = isTimesheet
-        ? `${signatureStatus}<div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>Распознанный сотрудник</th><th>Часы</th></tr></thead><tbody>${recognizedRows || '<tr><td colspan="2" class="empty">ИИ не нашёл строк с часами</td></tr>'}</tbody></table></div><p class="hint">После подтверждения часы попадут в месячные табели по настоящим календарным датам; уже заполненные дни не сотрутся.</p>`
+        ? `${signatureStatus}${draft.excludedPeople?.length ? `<p class="hint">Не сопоставлены: ${draft.excludedPeople.map(escapeHtml).join(', ')}</p>` : ''}<div id="reviewHoursEditor"></div>`
         : '';
       target.innerHTML = `<div class="panel"><div class="panel-head"><h3>Проверка: ${escapeHtml(item.source?.chatTitle || 'Telegram')}</h3><div class="toolbar">${sourceLink}<button onclick="closeTelegramReview()">Закрыть</button></div></div><div class="panel-body"><div class="grid ${isTimesheet ? 'two' : 'three'}">${isTimesheet ? '' : `<div><label>Сотрудник</label><select id="telegramReviewPerson">${personOptions}</select></div>`}<div><label>Объект</label><select id="telegramReviewProject">${projectOptions}</select></div>${isTimesheet ? timesheetPeriod : `<div><label>Дата</label><input id="telegramReviewDate" type="date" value="${escapeHtml(draft.date || today())}"></div>${companyType}<div><label>Сумма</label><input id="telegramReviewAmount" type="number" min="0" step="0.01" value="${num(draft.amount)}"></div><div><label>Категория</label><input id="telegramReviewCategory" value="${escapeHtml(draft.category || 'Другое')}"></div>`}</div><div style="height:12px"></div><label>Комментарий</label><textarea id="telegramReviewNotes" rows="2">${escapeHtml(draft.notes || draft.summary || '')}</textarea>${timesheetDetails}<div class="toolbar" style="margin-top:12px"><button class="good" onclick="saveTelegramReview('${item.id}')">${isTimesheet ? 'Подтвердить и внести в табель' : 'Подтвердить данные'}</button></div></div></div>`;
+      if (isTimesheet) renderReviewHours();
     }
     function openTelegramReview(id) {
       activeInboxReviewId = id;
+      const item = state.telegram?.inbox?.find(record => record.id === id);
+      const draft = item?.ai || {};
+      const source = Object.keys(draft.monthEntries || {}).length ? draft.monthEntries : (draft.month ? { [draft.month]: draft.entries || [] } : {});
+      reviewMonthEntries = JSON.parse(JSON.stringify(source));
       renderInboxReview();
       byId('inboxReviewPanel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
@@ -3059,10 +3069,94 @@
       activeInboxReviewId = null;
       renderInboxReview();
     }
+    function collectReviewHours(allowUnassigned = false) {
+      const editor = byId('reviewHoursEditor');
+      if (!editor) return false;
+      for (const row of editor.querySelectorAll('[data-review-row]')) {
+        const month = row.dataset.month;
+        const index = Number(row.dataset.row);
+        const entry = reviewMonthEntries[month]?.[index];
+        if (!entry) return false;
+        entry.personId = row.querySelector('[data-review-person]')?.value || '';
+        const person = getPerson(entry.personId);
+        if (!person && !allowUnassigned) { alert('Выберите сотрудника в каждой строке.'); return false; }
+        if (person) entry.personName = person.name;
+        const inputs = [...row.querySelectorAll('[data-review-day]')];
+        if (inputs.some(input => input.value !== '' && (!Number.isFinite(Number(input.value)) || Number(input.value) < 0 || Number(input.value) > 24))) {
+          alert('Проверьте часы: в каждой ячейке допустимо от 0 до 24.'); return false;
+        }
+        entry.hours = inputs.map(input => Number(input.value) || 0);
+      }
+      for (const [month, entries] of Object.entries(reviewMonthEntries)) {
+        const personIds = entries.map(entry => entry.personId).filter(Boolean);
+        if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || new Set(personIds).size !== personIds.length) {
+          alert('Проверьте месяц и повторы сотрудников.'); return false;
+        }
+      }
+      return true;
+    }
+    function renderReviewHours() {
+      const editor = byId('reviewHoursEditor');
+      if (!editor) return;
+      const options = peopleAlphabetically().map(person => `<option value="${escapeHtml(person.id)}">${escapeHtml(person.name)}</option>`).join('');
+      const sections = Object.keys(reviewMonthEntries).sort().map(month => {
+        const count = monthDayCount(month);
+        const rows = reviewMonthEntries[month].map((entry, index) => {
+          const choices = peopleAlphabetically().map(person => `<option value="${escapeHtml(person.id)}" ${person.id === entry.personId ? 'selected' : ''}>${escapeHtml(person.name)}</option>`).join('');
+          const cells = Array.from({ length: count }, (_, day) => `<td><input data-review-day="${day}" type="number" min="0" max="24" step="0.25" value="${num(entry.hours?.[day]) || ''}" aria-label="${day + 1} число" style="width:58px;min-width:58px"></td>`).join('');
+          return `<tr data-review-row data-month="${escapeHtml(month)}" data-row="${index}"><td><select data-review-person aria-label="Сотрудник" style="min-width:180px"><option value="">Выберите сотрудника</option>${choices}</select></td>${cells}<td><button type="button" onclick="removeReviewPerson('${escapeHtml(month)}',${index})">Убрать</button></td></tr>`;
+        }).join('');
+        return `<h3>${escapeHtml(monthDisplay(month))}</h3><div class="table-wrap"><table><thead><tr><th>Сотрудник</th>${Array.from({ length: count }, (_, i) => `<th>${i + 1}</th>`).join('')}<th></th></tr></thead><tbody>${rows || `<tr><td colspan="${count + 2}">Сотрудники не добавлены</td></tr>`}</tbody></table></div><div class="toolbar" style="justify-content:flex-start;margin:8px 0 16px"><select id="review-add-${escapeHtml(month)}" aria-label="Добавить сотрудника" style="max-width:300px"><option value="">Выберите сотрудника</option>${options}</select><button type="button" onclick="addReviewPerson('${escapeHtml(month)}')">Добавить сотрудника</button></div>`;
+      }).join('');
+      editor.innerHTML = `<div class="toolbar" style="justify-content:flex-start;margin:12px 0"><input id="reviewAddMonth" type="month" aria-label="Добавить месяц" style="max-width:180px"><button type="button" onclick="addReviewMonth()">Добавить месяц</button></div>${sections || '<p>Добавьте месяц и сотрудников для сверки.</p>'}`;
+    }
+    function addReviewMonth() {
+      const value = byId('reviewAddMonth')?.value;
+      if (!value) return alert('Выберите месяц.');
+      if (!collectReviewHours(true)) return;
+      if (!reviewMonthEntries[value]) reviewMonthEntries[value] = [];
+      renderReviewHours();
+    }
+    function addReviewPerson(month) {
+      const id = byId(`review-add-${month}`)?.value;
+      if (!id) return alert('Выберите сотрудника.');
+      if (!collectReviewHours(true)) return;
+      if (reviewMonthEntries[month].some(entry => entry.personId === id)) return alert('Сотрудник уже есть за этот месяц.');
+      reviewMonthEntries[month].push({ personId: id, personName: getPerson(id)?.name || '', hours: Array.from({ length: monthDayCount(month) }, () => 0) });
+      renderReviewHours();
+    }
+    function removeReviewPerson(month, index) {
+      if (!collectReviewHours(true)) return;
+      reviewMonthEntries[month].splice(index, 1);
+      renderReviewHours();
+    }
     function saveTelegramReview(id) {
       const item = state.telegram?.inbox?.find(record => record.id === id);
       if (!item) return;
+      if (item.kind === 'timesheet' && !collectReviewHours()) return;
+      if (item.kind === 'timesheet' && (!Object.values(reviewMonthEntries).some(entries => entries.length) || Object.values(reviewMonthEntries).some(entries => entries.some(entry => !entry.hours?.some(hours => hours > 0))))) {
+        alert('Добавьте сотрудников и укажите отработанные часы для каждой строки.'); return;
+      }
       const draft = item.ai = item.ai || {};
+      if (item.kind === 'timesheet') {
+        const next = JSON.parse(JSON.stringify(reviewMonthEntries));
+        for (const [month, entries] of Object.entries(next)) {
+          const existing = state.timesheets.find(sheet => sheet.projectId === byId('telegramReviewProject')?.value && sheetMonth(sheet) === month);
+          for (const entry of entries) {
+            const current = existing?.entries?.find(row => row.personId === entry.personId);
+            if (current && entry.hours.some((hours, i) => hours > 0 && num(current.hours?.[i]) > 0 && Math.abs(num(current.hours[i]) - hours) > 0.001)) {
+              alert(`Конфликт с существующим табелем: ${getPerson(entry.personId)?.name || 'сотрудник'}, ${month}. Исправьте часы в табеле или в проверке.`);
+              return;
+            }
+          }
+        }
+        item.reviewHistory = Array.isArray(item.reviewHistory) ? item.reviewHistory : [];
+        item.reviewHistory.push({ at: new Date().toISOString(), original: { monthEntries: draft.monthEntries || {}, entries: draft.entries || [] }, corrected: next });
+        draft.monthEntries = next;
+        draft.months = Object.keys(next).sort();
+        draft.month = draft.months[0] || '';
+        draft.entries = next[draft.month] || [];
+      }
       const person = getPerson(byId('telegramReviewPerson')?.value);
       const project = getProject(byId('telegramReviewProject')?.value);
       const detectedProjectName = draft.projectName || '';
@@ -3208,7 +3302,7 @@
       saveState();
       renderInbox();
     }
-    function configureTelegramChat(id) {
+    async function configureTelegramChat(id) {
       const item = state.telegram?.inbox?.find(record => record.id === id);
       const selector = byId(`telegram-chat-${id}`);
       if (!item || !selector || !item.source?.chatId) return;
@@ -3222,6 +3316,10 @@
       delete item.error;
       saveState();
       renderInbox();
+      if (item.kind === 'mandate' && item.source?.fileId && cloudReady) {
+        clearTimeout(cloudSaveTimer);
+        await saveCloudState();
+      }
     }
     function toggleSettlement(month, projectId, personId) {
       const index = state.settlements.findIndex(item =>
