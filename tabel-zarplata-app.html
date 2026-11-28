@@ -2999,12 +2999,12 @@
         const chatSetup = item.kind === 'unconfigured'
           ? `<div class="row-actions"><select id="telegram-chat-${item.id}"><option value="timesheet">Табели</option><option value="salary_advance">Личные авансы</option><option value="company_funds">Рабочие деньги и чеки</option><option value="compensation">Компенсации</option><option value="mandate">Мандаты</option><option value="russo">Руссо: выплаты</option><option value="approval">Подтверждения</option></select><button class="good" onclick="configureTelegramChat('${item.id}')">Назначить чат</button></div>`
           : '';
-        const canProcess = ['received', 'failed'].includes(item.status) && !['unconfigured', 'russo', 'approval'].includes(item.kind);
+        const canProcess = !item.autoApplied && (['received', 'failed'].includes(item.status) || (item.kind === 'timesheet' && item.status === 'needs_review')) && !['unconfigured', 'russo', 'approval'].includes(item.kind);
         const reviewButton = item.status === 'needs_review' ? `<button data-inbox-review="${escapeHtml(item.id)}">Проверить</button>` : '';
         const failedMandateSource = item.kind === 'mandate' && item.status === 'failed' && item.source?.localFile ? `<a class="button" target="_blank" rel="noopener" href="${CLOUD_API.replace(/\/api\/state$/, '')}/api/telegram/source/${encodeURIComponent(item.id)}">Открыть оригинал</a>` : '';
         const regularActions = item.status === 'applied' || item.status === 'rejected'
           ? ''
-          : chatSetup || `<div class="row-actions">${canProcess ? `<button onclick="processTelegramIncoming('${item.id}')">${item.status === 'failed' ? 'Повторить ИИ' : 'Распознать ИИ'}</button>` : ''}${reviewButton}${failedMandateSource}${canApply ? `<button class="good" onclick="applyTelegramIncoming('${item.id}')">Внести</button>` : ''}<button class="danger" onclick="rejectTelegramIncoming('${item.id}')">Исключить</button></div>`;
+          : chatSetup || `<div class="row-actions">${canProcess ? `<button onclick="processTelegramIncoming('${item.id}')">${item.status !== 'received' ? 'Повторить ИИ' : 'Распознать ИИ'}</button>` : ''}${reviewButton}${failedMandateSource}${canApply ? `<button class="good" onclick="applyTelegramIncoming('${item.id}')">Внести</button>` : ''}<button class="danger" onclick="rejectTelegramIncoming('${item.id}')">Исключить</button></div>`;
         const actions = showDeletedInbox ? `<button data-inbox-restore="${escapeHtml(item.id)}">Восстановить</button>` : `${regularActions}<button class="danger" data-inbox-hide="${escapeHtml(item.id)}">Удалить</button>`;
         const statusText = item.autoApplied ? 'Внесено автоматически' : incomingStatusText(item.status);
         const errorDetails = item.status === 'failed' && item.error
@@ -3308,6 +3308,7 @@
     async function processTelegramIncoming(id) {
       const item = state.telegram?.inbox?.find(record => record.id === id);
       if (!item || item.kind === 'unconfigured') return;
+      if (activeInboxReviewId === id) activeInboxReviewId = null;
       item.status = 'processing';
       renderInbox();
       try {

@@ -805,19 +805,30 @@ async function notifyApprovalGroup(state, record) {
   }
 }
 
-async function processTelegramIncoming(recordId) {
+async function processTelegramIncoming(recordId, manual = false) {
   if (AI_PROCESSING.has(recordId)) return { queued: true };
   AI_PROCESSING.add(recordId);
   try {
     const current = fs.existsSync(STATE_FILE) ? readJson(STATE_FILE) : null;
     const record = current?.telegram?.inbox?.find(item => item.id === recordId);
     if (!record) throw new Error('Сообщение не найдено.');
+    if (manual && (record.autoApplied || !['received', 'failed', 'needs_review'].includes(record.status))) {
+      return { ok: false, error: 'Эту запись нельзя обработать повторно.' };
+    }
     if (record.kind === 'unconfigured') throw new Error('Сначала назначьте этому чату тип.');
     record.status = 'processing';
+    if (manual && record.kind === 'timesheet') record.reviewOnly = true;
     record.processingStartedAt = new Date().toISOString();
     delete record.error;
     writeSystemState(current);
-    const attachment = await downloadTelegramAttachment(record);
+    const reviewOnly = record.reviewOnly === true || (manual && record.kind === 'timesheet');
+    const localName = record.source?.localFile;
+    const localPath = localName && localName === path.basename(localName) && !/[\\/]/.test(localName) && !['.', '..'].includes(localName)
+      ? path.join(TELEGRAM_FILES_DIR, localName) : '';
+    const mimeType = record.source?.mimeType || ({ '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.pdf': 'application/pdf' })[path.extname(localPath).toLowerCase()];
+    const attachment = manual && localPath && mimeType && fs.existsSync(localPath) && fs.lstatSync(localPath).isFile()
+      ? { bytes: fs.readFileSync(localPath), filePath: localPath, mimeType }
+      : await downloadTelegramAttachment(record);
     let latest = fs.existsSync(STATE_FILE) ? readJson(STATE_FILE) : null;
     let latestRecord = latest?.telegram?.inbox?.find(item => item.id === recordId);
     if (!latest || !latestRecord) throw new Error('Сообщение изменилось во время обработки.');
@@ -875,8 +886,8 @@ async function processTelegramIncoming(recordId) {
       throw new Error('Не удалось безопасно откатить предыдущий автоматический расчёт этого табеля.');
     }
     latestRecord.ai = buildAiDraft(latest, latestRecord, analysis);
-    latestRecord.status = isReadyDraft(latestRecord) ? 'ready' : 'needs_review';
-    const autoApplied = autoApplyTimesheet(latest, latestRecord);
+    latestRecord.status = !reviewOnly && isReadyDraft(latestRecord) ? 'ready' : 'needs_review';
+    const autoApplied = !reviewOnly && autoApplyTimesheet(latest, latestRecord);
     latestRecord.processedAt = new Date().toISOString();
     if (attachment) latestRecord.source.localFile = path.basename(attachment.filePath);
     writeSystemState(latest);
@@ -1129,7 +1140,7 @@ const server = http.createServer(async (req, res) => {
 
     const telegramProcessMatch = url.pathname.match(/^\/api\/telegram\/process\/([^/]+)$/);
     if (req.method === 'POST' && telegramProcessMatch) {
-      const result = await processTelegramIncoming(decodeURIComponent(telegramProcessMatch[1]));
+      const result = await processTelegramIncoming(decodeURIComponent(telegramProcessMatch[1]), true);
       return send(res, result.ok ? 200 : 422, JSON.stringify(result), 'application/json; charset=utf-8');
     }
 
