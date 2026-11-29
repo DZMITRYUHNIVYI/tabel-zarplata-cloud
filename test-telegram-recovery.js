@@ -15,7 +15,8 @@ test('startup processes waiting and interrupted files without touching applied o
   fs.writeFileSync(path.join(dir, 'telegram-files', 'original.pdf'), '%PDF-existing-original');
   const source = { fileName: 'test.pdf', mimeType: 'application/pdf' };
   fs.writeFileSync(path.join(dir, 'tabel-state.json'), JSON.stringify({ telegram: { inbox: [
-    { id: 'waiting', kind: 'mandate', status: 'received', source: { ...source, fileId: 'file' } },
+    { id: 'waiting', kind: 'mandate', status: 'received', retryCount: 1,
+      retryAt: new Date(Date.now() + 1500).toISOString(), source: { ...source, fileId: 'file' } },
     { id: 'interrupted', kind: 'mandate', status: 'processing', source: { ...source, localFile: 'original.pdf' } },
     { id: 'applied', kind: 'timesheet', status: 'applied', source: { ...source, fileId: 'file' } },
     { id: 'hidden', kind: 'mandate', status: 'received', hiddenAt: '2026-11-29', source: { ...source, fileId: 'file' } },
@@ -42,6 +43,7 @@ test('startup processes waiting and interrupted files without touching applied o
       await delay(100);
     }
     assert.deepEqual(rows?.map(row => row.status), ['needs_review', 'needs_review', 'applied', 'received', 'received']);
+    assert.equal(rows[0].retryAt, undefined);
     assert.equal(rows[1].source.localFile, 'original.pdf');
     assert.equal(rows[1].ai.number, 'TEST-1');
   } finally {

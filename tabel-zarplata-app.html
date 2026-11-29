@@ -1786,6 +1786,7 @@
               <option value="failed">Ошибки обработки</option>
               <option value="received">Получено</option>
               <option value="processing">Обрабатывается</option>
+              <option value="retry">Ожидает повтора</option>
               <option value="ready">Готово к внесению</option>
               <option value="applied">Внесено</option>
               <option value="duplicate">Дубли</option>
@@ -3094,7 +3095,7 @@
       ].join('');
       const status = byId('inboxStatusFilter').value;
       const query = byId('inboxSearch').value.trim().toLocaleLowerCase('ru-RU');
-      const matches = inbox.filter(item => (!status || item.status === status) && (!query ||
+      const matches = inbox.filter(item => (!status || (item.retryAt ? 'retry' : item.status) === status) && (!query ||
         [item.source?.chatTitle, item.source?.fileName, item.source?.caption, incomingSummary(item),
           item.ai?.personName, ...(item.ai?.entries || []).map(entry => entry.personName)]
           .join(' ').toLocaleLowerCase('ru-RU').includes(query)));
@@ -3104,18 +3105,19 @@
         const chatSetup = item.kind === 'unconfigured'
           ? `<div class="row-actions"><select id="telegram-chat-${item.id}"><option value="timesheet">Табели</option><option value="salary_advance">Личные авансы</option><option value="company_funds">Рабочие деньги и чеки</option><option value="compensation">Компенсации</option><option value="mandate">Мандаты</option><option value="russo">Руссо: выплаты</option><option value="approval">Подтверждения</option></select><button class="good" onclick="configureTelegramChat('${item.id}')">Назначить чат</button></div>`
           : '';
-        const canProcess = !item.autoApplied && (['received', 'failed'].includes(item.status) || (item.kind === 'timesheet' && item.status === 'needs_review')) && !['unconfigured', 'russo', 'approval'].includes(item.kind);
+        const canProcess = !item.retryAt && !item.autoApplied && (['received', 'failed'].includes(item.status) || (item.kind === 'timesheet' && item.status === 'needs_review')) && !['unconfigured', 'russo', 'approval'].includes(item.kind);
         const reviewButton = item.status === 'needs_review' ? `<button data-inbox-review="${escapeHtml(item.id)}">Проверить</button>` : '';
         const failedMandateSource = item.kind === 'mandate' && item.status === 'failed' && item.source?.localFile ? `<a class="button" target="_blank" rel="noopener" href="${CLOUD_API.replace(/\/api\/state$/, '')}/api/telegram/source/${encodeURIComponent(item.id)}">Открыть оригинал</a>` : '';
         const regularActions = item.status === 'applied' || item.status === 'rejected'
           ? ''
           : chatSetup || `<div class="row-actions">${canProcess ? `<button onclick="processTelegramIncoming('${item.id}')">${item.status !== 'received' ? 'Повторить ИИ' : 'Распознать ИИ'}</button>` : ''}${reviewButton}${failedMandateSource}${canApply ? `<button class="good" onclick="applyTelegramIncoming('${item.id}')">Внести</button>` : ''}<button class="danger" onclick="rejectTelegramIncoming('${item.id}')">Исключить</button></div>`;
         const actions = showDeletedInbox ? `<button data-inbox-restore="${escapeHtml(item.id)}">Восстановить</button>` : `${regularActions}<button class="danger" data-inbox-hide="${escapeHtml(item.id)}">Удалить</button>`;
-        const statusText = item.autoApplied ? 'Внесено автоматически' : incomingStatusText(item.status);
-        const errorDetails = item.status === 'failed' && item.error
+        const statusText = item.autoApplied ? 'Внесено автоматически' : item.retryAt ? 'Ожидает повтора' : incomingStatusText(item.status);
+        const retryTime = item.retryAt ? `<div class="small muted">${escapeHtml(new Date(item.retryAt).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' }))}</div>` : '';
+        const errorDetails = (item.retryAt || item.status === 'failed') && item.error
           ? `<details><summary>Причина ошибки</summary><div style="white-space:normal;overflow-wrap:anywhere;max-width:260px">${escapeHtml(item.error)}</div></details>`
           : '';
-        return [incomingKindText(item.kind), escapeHtml(item.source?.chatTitle || 'Telegram'), escapeHtml(item.source?.fileName || item.source?.caption || 'Сообщение'), escapeHtml(incomingSummary(item)), `<span class="status ${incomingStatusClass(item.status)}">${statusText}</span>${errorDetails}`, received, actions];
+        return [incomingKindText(item.kind), escapeHtml(item.source?.chatTitle || 'Telegram'), escapeHtml(item.source?.fileName || item.source?.caption || 'Сообщение'), escapeHtml(incomingSummary(item)), `<span class="status ${incomingStatusClass(item.status)}">${statusText}</span>${retryTime}${errorDetails}`, received, actions];
       });
       tableTarget.innerHTML = table(['Тип', 'Чат', 'Источник', 'Результат ИИ', 'Статус', 'Получено', ''], rows, query || status ? 'По выбранным фильтрам ничего не найдено' : 'Входящих сообщений из Telegram пока нет');
       tableTarget.querySelectorAll('button[data-inbox-review]').forEach(button => {

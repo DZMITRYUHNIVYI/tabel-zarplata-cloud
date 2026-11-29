@@ -36,6 +36,7 @@ const TELEGRAM_FILE_LIMIT = 20 * 1024 * 1024;
 const AI_PROCESSING = new Set();
 const AI_QUEUE = [];
 const AI_QUEUED = new Set();
+const AI_RETRY_DELAYS = [30_000, 120_000, 600_000];
 const AI_CONCURRENCY = Math.max(1, Math.min(3, Number(process.env.AI_CONCURRENCY || 2)));
 const OPENAI_TIMEOUT_MS = Math.max(30_000, Number(process.env.OPENAI_TIMEOUT_MS || 120_000));
 let TELEGRAM_WEBHOOK_STATUS = { configured: Boolean(TELEGRAM_BOT_TOKEN && TELEGRAM_WEBHOOK_SECRET && PUBLIC_BASE_URL), checkedAt: null };
@@ -460,23 +461,38 @@ function currentTimesheetYear(now = new Date()) {
   return new Intl.DateTimeFormat('en', { timeZone: 'Europe/Minsk', year: 'numeric' }).format(now);
 }
 
+function remoteFailure(message, status, code) {
+  const error = new Error(message);
+  error.transient = status === 408 || status >= 500 || (status === 429 && !['insufficient_quota', 'billing_hard_limit_reached'].includes(code));
+  return error;
+}
+
+async function telegramFileRequest(url, read) {
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+    if (!response.ok) throw remoteFailure(`Telegram не отдал файл (HTTP ${response.status}).`, response.status);
+    return await read(response);
+  } catch (error) {
+    if (['TypeError', 'TimeoutError', 'AbortError'].includes(error.name)) throw remoteFailure('Временный сбой соединения с Telegram.', 503);
+    throw error;
+  }
+}
+
 async function downloadTelegramAttachment(record) {
   const source = record.source || {};
   if (!source.fileId) return null;
   if (!TELEGRAM_BOT_TOKEN) throw new Error('Не задан токен Telegram-бота.');
   if (Number(source.size || 0) > TELEGRAM_FILE_LIMIT) throw new Error('Файл больше 20 МБ.');
-  const metaResponse = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getFile?file_id=${encodeURIComponent(source.fileId)}`);
-  const meta = await metaResponse.json();
-  if (!metaResponse.ok || !meta.ok || !meta.result?.file_path) throw new Error(meta.description || 'Telegram не отдал файл.');
-  const fileResponse = await fetch(`https://api.telegram.org/file/bot${TELEGRAM_BOT_TOKEN}/${meta.result.file_path}`);
-  if (!fileResponse.ok) throw new Error('Не удалось скачать файл из Telegram.');
-  const bytes = Buffer.from(await fileResponse.arrayBuffer());
+  const meta = await telegramFileRequest(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getFile?file_id=${encodeURIComponent(source.fileId)}`, response => response.json());
+  if (!meta.ok || !meta.result?.file_path) throw remoteFailure(meta.description || 'Telegram не отдал файл.', meta.error_code);
+  const { bytes, contentType } = await telegramFileRequest(`https://api.telegram.org/file/bot${TELEGRAM_BOT_TOKEN}/${meta.result.file_path}`, async response =>
+    ({ bytes: Buffer.from(await response.arrayBuffer()), contentType: response.headers.get('content-type') }));
   if (bytes.length > TELEGRAM_FILE_LIMIT) throw new Error('Файл больше 20 МБ.');
   fs.mkdirSync(TELEGRAM_FILES_DIR, { recursive: true });
   const extension = path.extname(source.fileName || meta.result.file_path || '').slice(0, 12) || '.bin';
   const filePath = path.join(TELEGRAM_FILES_DIR, `${record.id}${extension}`);
   fs.writeFileSync(filePath, bytes);
-  return { bytes, filePath, mimeType: source.mimeType || fileResponse.headers.get('content-type') || 'application/octet-stream' };
+  return { bytes, filePath, mimeType: source.mimeType || contentType || 'application/octet-stream' };
 }
 
 function responseText(payload) {
@@ -600,11 +616,11 @@ async function requestDocumentAnalysis(content, isTimesheet = false) {
       signal: controller.signal,
     });
     const response = await Promise.race([request, timeout]);
-    const payload = await response.json();
-    if (!response.ok) throw new Error(payload.error?.message || 'OpenAI не принял документ.');
+    const payload = await response.json().catch(error => { if (response.ok) throw error; return {}; });
+    if (!response.ok) throw remoteFailure(payload.error?.message || `OpenAI не принял документ (HTTP ${response.status}).`, response.status, payload.error?.code);
     return jsonFromAi(responseText(payload));
   } catch (error) {
-    if (timedOut || error.name === 'AbortError') throw new Error('ИИ не ответил вовремя. Документ можно обработать повторно.');
+    if (timedOut || error.name === 'AbortError' || error.name === 'TypeError') throw remoteFailure('Временный сбой соединения с ИИ или истёк срок ожидания.', 503);
     throw error;
   } finally {
     clearTimeout(timer);
@@ -937,11 +953,14 @@ async function processTelegramIncoming(recordId, manual = false) {
     const record = current?.telegram?.inbox?.find(item => item.id === recordId);
     if (!record) throw new Error('Сообщение не найдено.');
     if (!manual && !canQueueIncoming(record)) return { ignored: true };
+    if (!manual && Date.parse(record.retryAt) > Date.now()) { scheduleIncomingRetry(record); return { queued: true }; }
     if (manual && (record.autoApplied || !['received', 'failed', 'needs_review'].includes(record.status))) {
       return { ok: false, error: 'Эту запись нельзя обработать повторно.' };
     }
     if (record.kind === 'unconfigured') throw new Error('Сначала назначьте этому чату тип.');
     record.status = 'processing';
+    if (manual) delete record.retryCount;
+    delete record.retryAt;
     if (manual && record.kind === 'timesheet') delete record.reviewOnly;
     record.processingStartedAt = new Date().toISOString();
     delete record.error;
@@ -958,6 +977,10 @@ async function processTelegramIncoming(recordId, manual = false) {
     let latestRecord = latest?.telegram?.inbox?.find(item => item.id === recordId);
     if (!latest || !latestRecord) throw new Error('Сообщение изменилось во время обработки.');
     if (latestRecord.status !== 'processing') return { ignored: true };
+    if (attachment && latestRecord.source.localFile !== path.basename(attachment.filePath)) {
+      latestRecord.source.localFile = path.basename(attachment.filePath);
+      writeSystemState(latest);
+    }
     if (latestRecord.kind === 'timesheet' && attachment) {
       const hash = bytes => createHash('sha256').update(bytes).digest('hex');
       const digest = hash(attachment.bytes);
@@ -985,8 +1008,6 @@ async function processTelegramIncoming(recordId, manual = false) {
     }
     if (latestRecord.kind === 'mandate') {
       if (!attachment) throw new Error('Сообщение не содержит доступного документа или фотографии.');
-      latestRecord.source.localFile = path.basename(attachment.filePath);
-      writeSystemState(latest);
       const supported = attachment.mimeType.startsWith('image/') || attachment.mimeType === 'application/pdf';
       if (!supported) {
         latestRecord.status = 'needs_review';
@@ -1063,10 +1084,17 @@ async function processTelegramIncoming(recordId, manual = false) {
   } catch (error) {
     const current = fs.existsSync(STATE_FILE) ? readJson(STATE_FILE) : null;
     const record = current?.telegram?.inbox?.find(item => item.id === recordId);
-    if (record) {
-      record.status = 'failed';
+    if (record?.status === 'processing') {
+      const retryCount = Number(record.retryCount) || 0;
+      const delay = error.transient && !record.hiddenAt ? AI_RETRY_DELAYS[retryCount] : undefined;
+      record.status = delay === undefined ? 'failed' : 'received';
       record.error = error.message || 'Ошибка обработки ИИ.';
+      if (delay !== undefined) {
+        record.retryCount = retryCount + 1;
+        record.retryAt = new Date(Date.now() + delay).toISOString();
+      }
       writeSystemState(current);
+      if (record.retryAt) { scheduleIncomingRetry(record); return { ok: true, queued: true, retryAt: record.retryAt }; }
     }
     return { ok: false, error: error.message || 'Ошибка обработки ИИ.' };
   } finally {
@@ -1079,6 +1107,10 @@ function queueTelegramProcessing(recordId) {
   AI_QUEUE.push(recordId);
   AI_QUEUED.add(recordId);
   drainAiQueue();
+}
+
+function scheduleIncomingRetry(record) {
+  setTimeout(() => queueTelegramProcessing(record.id), Math.max(0, Date.parse(record.retryAt) - Date.now())).unref();
 }
 
 function canQueueIncoming(item) {
@@ -1106,7 +1138,10 @@ function recoverPendingAiProcessing() {
     item.error = 'Обработка восстановлена после перезапуска сервера.';
   });
   if (interrupted.length) writeSystemState(current);
-  pending.reverse().forEach(item => queueTelegramProcessing(item.id));
+  pending.reverse().forEach(item => {
+    if (Date.parse(item.retryAt) > Date.now()) scheduleIncomingRetry(item);
+    else queueTelegramProcessing(item.id);
+  });
 }
 
 function messageKind(state, chatId) {
