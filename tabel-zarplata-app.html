@@ -3200,15 +3200,25 @@
       const draft = item.ai = item.ai || {};
       if (item.kind === 'timesheet') {
         const next = JSON.parse(JSON.stringify(reviewMonthEntries));
+        const conflicts = [];
         for (const [month, entries] of Object.entries(next)) {
           const existing = state.timesheets.find(sheet => sheet.projectId === byId('telegramReviewProject')?.value && sheetMonth(sheet) === month);
           for (const entry of entries) {
             const current = existing?.entries?.find(row => row.personId === entry.personId);
-            if (current && entry.hours.some((hours, i) => hours > 0 && num(current.hours?.[i]) > 0 && Math.abs(num(current.hours[i]) - hours) > 0.001)) {
-              alert(`Конфликт с существующим табелем: ${getPerson(entry.personId)?.name || 'сотрудник'}, ${month}. Исправьте часы в табеле или в проверке.`);
-              return;
-            }
+            if (!current) continue;
+            entry.hours.forEach((hours, i) => {
+              const saved = num(current.hours?.[i]);
+              if (hours > 0 && saved > 0 && Math.abs(saved - hours) > 0.001) {
+                const date = month + '-' + String(i + 1).padStart(2, '0');
+                conflicts.push(`${date} · ${getPerson(entry.personId)?.name || 'сотрудник'}: сохранено ${saved} ч, в проверке ${hours} ч.`);
+              }
+            });
           }
+        }
+        if (conflicts.length) {
+          alert(['Сохранённые часы не изменены. Сверьте расхождения с оригиналом:', ...conflicts.slice(0, 8),
+            ...(conflicts.length > 8 ? ['Осталось расхождений: ' + (conflicts.length - 8)] : [])].join('\n'));
+          return;
         }
         item.reviewHistory = Array.isArray(item.reviewHistory) ? item.reviewHistory : [];
         item.reviewHistory.push({ at: new Date().toISOString(), original: { monthEntries: draft.monthEntries || {}, entries: draft.entries || [] }, corrected: next });
