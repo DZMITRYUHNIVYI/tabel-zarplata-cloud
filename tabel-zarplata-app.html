@@ -998,12 +998,6 @@
         display: flex;
         flex-direction: column;
       }
-      .timesheet-page > .panel:first-child {
-        order: 2;
-      }
-      .timesheet-page > .panel:nth-child(2) {
-        order: 1;
-      }
       .timesheet-head label {
         font-size: 10px;
       }
@@ -1382,8 +1376,7 @@
       #dashboard > .grid.two { margin-top: 0 !important; }
       #timesheets .timesheet-page { gap: 16px; }
       #timesheets .timesheet-page .panel { box-shadow: var(--shadow); }
-      #timesheets .timesheet-page > .panel:first-child .panel-head { display: none; }
-      #timesheets .timesheet-page > .panel:first-child .panel-body { padding: 14px 16px; }
+      #sheetSettings .panel-body { padding: 14px 16px; }
       #timesheets .timesheet-page .form-grid {
         grid-template-columns: minmax(190px, 1fr) 150px minmax(330px, 2fr) auto;
         gap: 12px;
@@ -1465,6 +1458,9 @@
       box-shadow: 1px 0 #d0dcda;
     }
     #sheetRelatedDocuments a { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
+    #sheetWorkspace { order: 0; min-width: 0; }
+    #sheetSettings { order: 1; min-width: 0; }
+    #sheetSettings > summary { padding: 12px 16px; font-weight: 700; cursor: pointer; }
     @media (max-width: 620px) {
       #inbox .inbox-filters { grid-template-columns: minmax(0, 1fr); }
       #inboxTable, #inboxTable tbody { display: block; min-width: 0; width: 100%; }
@@ -1535,8 +1531,8 @@
     </section>
     <section id="timesheets" class="view">
       <div class="timesheet-page">
-        <div class="panel">
-          <div class="panel-head"><h2>Месяцы и фото табеля</h2></div>
+        <details class="panel" id="sheetSettings">
+          <summary id="sheetSettingsTitle">Настройки табеля</summary>
           <div class="panel-body">
             <div class="sheet-mode-banner editing" id="sheetModeBanner">Редактирование выбранного табеля</div>
             <div class="form-grid">
@@ -1549,15 +1545,12 @@
             </div>
             <div style="height:12px"></div>
             <div class="photo-box" id="photoPreview">Фото табеля появится здесь</div>
-            <div style="height:12px"></div>
-            <div class="list" id="sheetListSource"></div>
           </div>
-        </div>
-        <div class="panel">
+        </details>
+        <div class="panel" id="sheetWorkspace">
           <div class="panel-head">
             <h2>Часы по дням</h2>
             <div class="toolbar"><button class="primary" id="newSheetBtn">Новый табель</button><button id="copyPrevWeekBtn">Повторить прошлый месяц</button><button class="danger" id="deleteSheetBtn">Удалить</button></div>
-            <div class="sheet-list-compact" id="sheetList"></div>
           </div>
           <div class="panel-body">
             <div class="timesheet-head">
@@ -2660,32 +2653,8 @@
       byId('exportCurrentSheetBtn').disabled = !sheet;
       byId('newSheetBtn').disabled = creatingSheet;
       byId('cancelNewSheetBtn').hidden = !creatingSheet;
+      byId('sheetSettingsTitle').textContent = sheet ? 'Настройки табеля' : 'Настройки нового табеля';
       renderSheetPeopleList(sheet);
-      renderSheetList();
-    }
-    function renderSheetList() {
-      const grouped = new Map();
-      state.timesheets.forEach(sheet => {
-        const project = getProject(sheet.projectId);
-        const projectName = project?.name || 'Без объекта';
-        if (!grouped.has(projectName)) grouped.set(projectName, new Map());
-        const months = grouped.get(projectName);
-        const month = sheetMonth(sheet);
-        if (!months.has(month)) months.set(month, []);
-        months.get(month).push(sheet);
-      });
-      byId('sheetList').innerHTML = [...grouped.entries()]
-        .sort(([a], [b]) => a.localeCompare(b, 'ru'))
-        .map(([projectName, months]) => `<div class="sheet-group">
-          <div class="sheet-group-title">${escapeHtml(projectName)}</div>
-          ${[...months.entries()].sort(([a], [b]) => b.localeCompare(a)).map(([month, sheets]) => `
-            <div class="sheet-month-title">${monthDisplay(month)}</div>
-            ${sheets.map(item => {
-              const totals = sheetTotals(item);
-              const names = sheetEmployeeNames(item);
-              return `<button class="list-item ${item.id === activeSheetId ? 'active' : ''}" onclick="selectSheet('${item.id}')"><span class="list-line"><strong>${names.length} сотрудников</strong><span>${totals.hours.toFixed(2)} ч</span></span><span class="small muted">${escapeHtml(names.slice(0, 3).join(', '))}${names.length > 3 ? ` +${names.length - 3}` : ''}</span></button>`;
-            }).join('')}`).join('')}
-        </div>`).join('') || '<div class="empty">Табелей пока нет</div>';
     }
     function sheetEmployeeNames(sheet) {
       return (sheet?.entries || []).map(entry => getPerson(entry.personId)?.name).filter(Boolean).sort((a, b) => a.localeCompare(b, 'ru'));
@@ -2696,7 +2665,6 @@
       renderObjectDays();
       renderPayroll();
       renderEmployeeReport();
-      renderSheetList();
     }
     function renderSheetPeopleList(sheet) {
       const selected = new Set(sheet ? sheet.entries.map(entry => entry.personId) : (creatingSheet ? newSheetPersonIds : []));
@@ -2819,7 +2787,7 @@
     function renderHours() {
       const sheet = getSheet(activeSheetId);
       const related = byId('sheetRelatedDocuments');
-      const alternatives = state.timesheets.filter(candidate => candidate.id !== sheet?.id && candidate.projectId !== sheet?.projectId)
+      const alternatives = state.timesheets.filter(candidate => candidate.id !== sheet?.id)
         .sort((a, b) => Number(sheetMonth(b) === sheetMonth(sheet)) - Number(sheetMonth(a) === sheetMonth(sheet)) || sheetMonth(b).localeCompare(sheetMonth(a)));
       const sourceIds = new Set([sheet?.sourceIncomingId, ...(sheet?.sourceIncomingIds || [])].filter(Boolean));
       const sources = state.telegram.inbox.filter(item => sourceIds.has(item.id) && item.source?.localFile);
@@ -3996,12 +3964,14 @@
       byId('sheetProject').value = currentSheet?.projectId || byId('sheetProject').value || projectsAlphabetically()[0]?.id || '';
       usePreviousSheetPeople(byId('sheetProject').value);
       render();
-      if (isMobileLayout()) document.querySelector('#timesheets .timesheet-page > .panel:first-child')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      byId('sheetSettings').open = true;
+      byId('sheetSettings').scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
     function cancelNewSheet() {
       creatingSheet = false;
       newSheetPersonIds = new Set();
       activeSheetId = [...state.timesheets].sort((a, b) => sheetMonth(b).localeCompare(sheetMonth(a)))[0]?.id || null;
+      byId('sheetSettings').open = false;
       render();
     }
     function createNewSheet() {
@@ -4014,6 +3984,7 @@
         creatingSheet = false;
         activeSheetId = duplicate.id;
         newSheetPersonIds = new Set();
+        byId('sheetSettings').open = false;
         render();
         alert('Табель по этому объекту и месяцу уже существует. Открыт существующий табель — новый дубликат не создан.');
         return;
@@ -4023,7 +3994,9 @@
       creatingSheet = false;
       activeSheetId = sheet.id;
       newSheetPersonIds = new Set();
+      byId('sheetSettings').open = false;
       render();
+      byId('sheetWorkspace').scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
     function saveSheetMeta() {
       if (creatingSheet || !getSheet(activeSheetId)) {
@@ -4081,6 +4054,7 @@
       creatingSheet = false;
       newSheetPersonIds = new Set();
       activeSheetId = id;
+      byId('sheetSettings').open = false;
       mobileWeekIndex = preferredMobileWeekIndex(sheetMonth(getSheet(id)));
       render();
     }
@@ -4093,7 +4067,7 @@
       selectSheet(id);
       document.querySelector('button[data-view="timesheets"]')?.click();
       window.requestAnimationFrame(() => {
-        byId('sheetModeBanner')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        byId('sheetWorkspace')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
     }
     function updateHour(sheetId, personId, dayIndex, value) {
