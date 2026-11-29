@@ -1516,6 +1516,7 @@
               <div><label>Месяц</label><input id="activeSheetWeek" disabled></div>
               <div><label>Итого часов</label><input id="activeSheetHours" disabled></div>
             </div>
+            <div class="toolbar" id="sheetRelatedDocuments" style="justify-content:flex-start;margin:8px 0"></div>
             <div class="footer-note" style="margin:0 0 8px">Стрелки перемещают активную ячейку, Enter переводит вправо. Shift+клик выделяет диапазон, Ctrl+C копирует, Ctrl+V вставляет.</div>
             <div class="mobile-week-nav" id="mobileWeekNav">
               <button id="mobilePrevWeekBtn" type="button" title="Предыдущая неделя">‹</button>
@@ -2751,6 +2752,18 @@
     }
     function renderHours() {
       const sheet = getSheet(activeSheetId);
+      const related = byId('sheetRelatedDocuments');
+      const alternatives = state.timesheets.filter(candidate => candidate.id !== sheet?.id && candidate.projectId !== sheet?.projectId)
+        .sort((a, b) => Number(sheetMonth(b) === sheetMonth(sheet)) - Number(sheetMonth(a) === sheetMonth(sheet)) || sheetMonth(b).localeCompare(sheetMonth(a)));
+      const sourceIds = new Set([sheet?.sourceIncomingId, ...(sheet?.sourceIncomingIds || [])].filter(Boolean));
+      const sources = state.telegram.inbox.filter(item => sourceIds.has(item.id) && item.source?.localFile);
+      const origin = CLOUD_API.replace(/\/api\/state$/, '');
+      related.innerHTML = [
+        alternatives.length ? `<select aria-label="Открыть другой табель" id="relatedSheetPicker"><option value="">Другой объект / месяц</option>${alternatives.map(item => `<option value="${escapeHtml(item.id)}">${escapeHtml(getProject(item.projectId)?.name || 'Объект')} · ${escapeHtml(monthDisplay(sheetMonth(item)))}</option>`).join('')}</select>` : '',
+        ...sources.map(item => `<a class="button" target="_blank" rel="noopener" href="${origin}/api/telegram/source/${encodeURIComponent(item.id)}">${escapeHtml(item.source.fileName || 'Оригинал табеля')}</a>`)
+      ].join('');
+      const picker = byId('relatedSheetPicker');
+      if (picker) picker.onchange = () => { if (picker.value) selectSheet(picker.value); };
       if (!sheet) {
         byId('activeSheetProject').value = '';
         byId('activeSheetWeek').value = '';
@@ -3006,7 +3019,7 @@
       return ({ timesheet: 'Табель', salary_advance: 'Личный аванс', company_funds: 'Рабочие деньги и чеки', company_advance: 'Выдача рабочих денег', advance: 'Аванс', receipt: 'Чек по рабочим деньгам', compensation: 'Компенсация', russo: 'Руссо: выплаты', approval: 'Подтверждения', mandate: 'Мандаты', unconfigured: 'Чат не назначен' })[kind] || 'Не определено';
     }
     function incomingStatusText(status) {
-      return ({ received: 'Получено', processing: 'ИИ обрабатывает', ready: 'Готово к проверке', needs_review: 'Нужна проверка', applied: 'Внесено', rejected: 'Исключено', failed: 'Ошибка обработки' })[status] || 'Ожидает';
+      return ({ received: 'Получено', processing: 'ИИ обрабатывает', ready: 'Готово к проверке', needs_review: 'Нужна проверка', applied: 'Внесено', duplicate: 'Дубль', rejected: 'Исключено', failed: 'Ошибка обработки' })[status] || 'Ожидает';
     }
     function incomingStatusClass(status) {
       if (status === 'applied') return 'paid';
@@ -3015,6 +3028,7 @@
       return 'draft';
     }
     function incomingSummary(item) {
+      if (item.status === 'duplicate') return 'Такой файл уже внесён. ИИ не запускался.';
       const draft = item.ai || {};
       if (item.kind === 'mandate') return draft.summary || 'Документ мандата ожидает сохранения';
       if (item.kind === 'russo') return item.reaction ? 'Реакция сохранена; выплата автоматически не отмечена' : 'Обработка выплат Russo ещё не подключена';

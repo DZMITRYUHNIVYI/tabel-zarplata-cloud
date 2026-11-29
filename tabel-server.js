@@ -2,7 +2,8 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { createOwnerAuth } = require('./owner-auth');
-const { isObviousTelegramNoise } = require('./telegram-noise');
+const { createHash } = require('node:crypto');
+const { shouldKeepTelegramMessage } = require('./telegram-noise');
 const { expandSharedTimesheet } = require('./shared-timesheet');
 const { timesheetPhotoViews } = require('./timesheet-photo');
 const { parseRussoReaction } = require('./russo-reactions');
@@ -271,8 +272,8 @@ function writeSystemState(nextState) {
 function telegramAttachment(message) {
   const photo = Array.isArray(message.photo) ? message.photo.at(-1) : null;
   const document = message.document || null;
-  if (photo) return { fileId: photo.file_id, fileName: 'Фото табеля', mimeType: 'image/jpeg', size: photo.file_size || 0 };
-  if (document) return { fileId: document.file_id, fileName: document.file_name || 'Документ', mimeType: document.mime_type || '', size: document.file_size || 0 };
+  if (photo) return { fileId: photo.file_id, fileUniqueId: photo.file_unique_id, fileName: 'Фото табеля', mimeType: 'image/jpeg', size: photo.file_size || 0 };
+  if (document) return { fileId: document.file_id, fileUniqueId: document.file_unique_id, fileName: document.file_name || 'Документ', mimeType: document.mime_type || '', size: document.file_size || 0 };
   return null;
 }
 
@@ -955,6 +956,31 @@ async function processTelegramIncoming(recordId, manual = false) {
     let latest = fs.existsSync(STATE_FILE) ? readJson(STATE_FILE) : null;
     let latestRecord = latest?.telegram?.inbox?.find(item => item.id === recordId);
     if (!latest || !latestRecord) throw new Error('Сообщение изменилось во время обработки.');
+    if (latestRecord.kind === 'timesheet' && attachment) {
+      const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+      const digest = hash(attachment.bytes);
+      const original = latest.telegram.inbox.find(item => {
+        if (item.id === recordId || item.kind !== 'timesheet' || item.status !== 'applied') return false;
+        if (item.source?.sha256) return item.source.sha256 === digest;
+        const name = item.source?.localFile;
+        if (!name || name !== path.basename(name) || /[\\/]/.test(name)) return false;
+        try {
+          const originalPath = path.join(TELEGRAM_FILES_DIR, name);
+          const stat = fs.lstatSync(originalPath);
+          return stat.isFile() && stat.size === attachment.bytes.length && hash(fs.readFileSync(originalPath)) === digest;
+        } catch { return false; }
+      });
+      latestRecord.source.sha256 = digest;
+      latestRecord.source.localFile = path.basename(attachment.filePath);
+      if (original) {
+        latestRecord.status = 'duplicate';
+        latestRecord.duplicateOf = original.id;
+        latestRecord.processedAt = new Date().toISOString();
+        writeSystemState(latest);
+        return { ok: true, status: 'duplicate' };
+      }
+      writeSystemState(latest);
+    }
     if (latestRecord.kind === 'mandate') {
       if (!attachment) throw new Error('Сообщение не содержит доступного документа или фотографии.');
       latestRecord.source.localFile = path.basename(attachment.filePath);
@@ -1114,7 +1140,9 @@ function appendTelegramIncoming(update) {
   const caption = String(message.caption || message.text || '').trim();
   if (!attachment && !caption) return { ignored: true };
   const kind = messageKind(current, message.chat.id);
-  if (kind !== 'unconfigured' && isObviousTelegramNoise(caption, Boolean(attachment))) return { ignored: true };
+  if (!shouldKeepTelegramMessage(kind, caption, Boolean(attachment))) return { ignored: true };
+  if (kind === 'timesheet' && attachment && current.telegram.inbox.some(item => item.kind === kind && item.status === 'applied' &&
+    (attachment.fileId && item.source?.fileId === attachment.fileId || attachment.fileUniqueId && item.source?.fileUniqueId === attachment.fileUniqueId))) return { duplicate: true };
   const record = {
     id: `tg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     kind,
