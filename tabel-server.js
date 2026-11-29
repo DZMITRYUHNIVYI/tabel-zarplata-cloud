@@ -376,7 +376,30 @@ function validMonth(value) {
 }
 
 function validDate(value, fallback) {
-  return /^\d{4}-\d{2}-\d{2}$/.test(String(value || '')) ? String(value) : fallback;
+  const date = String(value || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return fallback;
+  const parsed = new Date(date + 'T00:00:00Z');
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date ? date : fallback;
+}
+
+function reconcileShiftHours(days, statedTotal) {
+  const clock = value => {
+    const match = /^(\d{1,2}):([0-5]\d)$/.exec(String(value ?? ''));
+    return match && Number(match[1]) < 24 ? Number(match[1]) * 60 + Number(match[2]) : NaN;
+  };
+  const calculated = days.map(day => {
+    if (!day || day.breakMinutes == null || day.breakMinutes === '') return NaN;
+    const pause = Number(day.breakMinutes);
+    const duration = clock(day.endTime) - clock(day.startTime) - pause;
+    return pause >= 0 && duration > 0 && duration < 1440 ? duration / 60 : NaN;
+  });
+  const differs = (a, b) => Math.abs(a - b) > 0.02;
+  const conflict = calculated.some((hours, i) => Number.isFinite(hours) && differs(hours, Number(days[i].hours)));
+  if (conflict && statedTotal > 0 && calculated.every(Number.isFinite)
+    && !differs(calculated.reduce((sum, hours) => sum + hours, 0), statedTotal)) {
+    return { days: days.map((day, i) => ({ ...day, hours: calculated[i] })), conflict: false };
+  }
+  return { days, conflict };
 }
 
 function nextMonth(date) {
@@ -497,7 +520,8 @@ async function askOpenAi(record, attachment, reviewHint = '') {
     : '';
   const headerRule = record.kind === 'timesheet' ? '\nПрочитай текст над таблицей, включая строки вида «Имя — 60st». Всегда верни личные итоги из шапки в employeeTotals: [{"personName":"имя","hours":60}]. Если дневные значения даны суммарно по бригаде, а личные часы по дням не указаны, не размножай общие значения по людям: верни layout: "crew_totals", employeeTotals и пустые entries. Если указано несколько объектов, не приписывай все часы одному объекту без подтверждения.' : '';
   const individualRule = record.kind === 'timesheet' ? '\nЕсли у каждого сотрудника есть собственная строка с числами под датами, это индивидуальный табель, даже если справа или в шапке есть итоги. Заполни entries и dailyHours для каждой строки; последний столбец «Итого» не является днём. Не используй crew_totals или shared_schedule для такой таблицы. Перед ответом убедись: если в summary сказано, что личные часы по дням указаны, entries не должны быть пустыми.' : '';
-  const content = [{ type: 'input_text', text: `${aiInstructions(record)}${signaturePrompt}${sharedPrompt}${headerRule}${individualRule}${reviewHint}${calendarRule}\n\nПодпись к сообщению: ${record.source?.caption || 'нет'}` }];
+  const shiftRule = record.kind === 'timesheet' ? '\nДля табеля со сменами считай дату каждой строки из колонки Datum, а не из названия файла. Если цифра месяца неясна или соседние даты противоречат друг другу, верни dateUncertain: true. Для каждой строки с началом и концом добавь к dailyHours startTime и endTime в HH:MM, breakMinutes в минутах (0 только если колонка явно пуста, null если неразборчиво). Hours бери из колонки чистых часов, а totalHours из общего итога; не подгоняй их. Не считай время начала или конца количеством часов.' : '';
+  const content = [{ type: 'input_text', text: `${aiInstructions(record)}${signaturePrompt}${sharedPrompt}${headerRule}${individualRule}${shiftRule}${reviewHint}${calendarRule}\n\nПодпись к сообщению: ${record.source?.caption || 'нет'}` }];
   if (attachment) {
     const dataUrl = `data:${attachment.mimeType};base64,${attachment.bytes.toString('base64')}`;
     if (attachment.mimeType.startsWith('image/')) content.push({ type: 'input_image', image_url: dataUrl, detail: 'high' });
@@ -602,6 +626,7 @@ function buildAiDraft(state, record, analysis) {
       entriesByMonth.set(month, bucket);
     };
     const expanded = expandSharedTimesheet(analysis);
+    if (analysis.dateUncertain === true) draft.warnings.push('Даты в оригинале неоднозначны. Сверьте месяц и дни.');
     draft.employeeTotals = (Array.isArray(analysis.employeeTotals) ? analysis.employeeTotals : []).slice(0, 100)
       .filter(row => typeof row?.personName === 'string' && row.personName.trim() && Number(row.hours) > 0 && Number(row.hours) <= 744)
       .map(row => {
@@ -645,12 +670,21 @@ function buildAiDraft(state, record, analysis) {
         }
         rowMonths.set(month, hours);
       };
-      for (const item of Array.isArray(row.dailyHours) ? row.dailyHours : []) {
-        addDay(item, item?.hours, false);
-      }
-      for (const item of Array.isArray(row.attendanceDays) ? row.attendanceDays : []) addDay(item, 0, true);
       const headerTotals = draft.employeeTotals.filter(entry => entry.personId === match.person.id);
       const statedTotal = Number(row?.totalHours) || (headerTotals.length === 1 ? headerTotals[0].hours : 0);
+      const checked = reconcileShiftHours(Array.isArray(row.dailyHours) ? row.dailyHours : [], statedTotal);
+      if (checked.conflict) draft.warnings.push(`${match.person.name}: часы не совпадают со временем смены.`);
+      const seenDates = new Set();
+      for (const item of checked.days) {
+        const date = item?.date ? validDate(item.date, '') : fallbackDate(item?.day);
+        if (!date || seenDates.has(date) || (draft.periodStart && date < draft.periodStart) || (draft.periodEnd && date > draft.periodEnd)) {
+          draft.warnings.push(`${match.person.name}: неверная, повторная или выходящая за период дата.`);
+          continue;
+        }
+        seenDates.add(date);
+        addDay({ date }, item?.hours, false);
+      }
+      for (const item of Array.isArray(row.attendanceDays) ? row.attendanceDays : []) addDay(item, 0, true);
       const extractedTotal = [...rowMonths.values()].flat().reduce((total, value) => total + value, 0);
       if (statedTotal > 0 && Math.abs(statedTotal - extractedTotal) > 0.1) {
         draft.warnings.push(`${match.person.name}: распознано ${Number(extractedTotal.toFixed(2))} ч по дням, в итоге указано ${statedTotal} ч.`);
