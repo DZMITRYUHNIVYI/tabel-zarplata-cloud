@@ -1429,6 +1429,17 @@
       .settlement-columns { gap: 16px; }
       .settlement-project { border-radius: 6px; }
     }
+    .entity-link {
+      display: inline;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      color: #08735b;
+      text-align: left;
+      text-decoration: underline;
+      overflow-wrap: anywhere;
+    }
+    #entityDetails::backdrop { background: #10262c66; }
   </style>
 </head>
 <body>
@@ -1743,6 +1754,10 @@
       </div>
     </section>
   </main>
+  <dialog id="entityDetails" aria-labelledby="entityTitle" style="width:min(720px,calc(100% - 24px));max-height:85vh;border:1px solid #cddcda;border-radius:8px;padding:0">
+    <div class="panel-head"><h2 id="entityTitle"></h2><form method="dialog"><button>Закрыть</button></form></div>
+    <div class="panel-body" id="entityContents"></div>
+  </dialog>
   <div class="selection-sum-bar" id="selectionSumBar">Сумма: 0</div>
   <script>
     const STORAGE_KEY = 'tabel-zarplata-app-v1';
@@ -2230,7 +2245,7 @@
       const filter = { month };
       byId('projectProfitTable').innerHTML = table(['Объект', 'Часы', 'Зарплата'], projects.map(project => {
         const stats = projectStats(project.id, filter);
-        return [escapeHtml(project.name), stats.hours.toFixed(2), money(stats.payroll, project.currency)];
+        return [entityButton('project', project.id, project.name), stats.hours.toFixed(2), money(stats.payroll, project.currency)];
       }), 'Пока нет объектов');
       const dashboardSheets = state.timesheets.filter(sheet => {
         if (projectId && sheet.projectId !== projectId) return false;
@@ -2297,7 +2312,7 @@
           `<input class="inline-input" data-person-field="accountOwnerName" data-person-id="${person.id}" value="${escapeHtml(person.accountOwnerName || '')}" placeholder="если не сотрудник">`,
           totals.hours.toFixed(2),
           money(totals.payroll, person.currency),
-          `<div class="row-actions"><button data-save-person-id="${person.id}">Сохранить</button><button class="icon" title="Удалить" onclick="deletePerson('${person.id}')">×</button></div>`
+          `<div class="row-actions">${entityButton('person', person.id, 'Карточка')}<button data-save-person-id="${person.id}">Сохранить</button><button class="icon" title="Удалить" onclick="deletePerson('${person.id}')">×</button></div>`
         ];
       }), 'Добавьте первого сотрудника');
     }
@@ -2317,7 +2332,7 @@
       byId('projectsTable').innerHTML = table(['Объект', 'Статус', 'Тариф', 'Доход', 'Прибыль', 'Долг', ''], state.projects.map(project => {
         const stats = projectStats(project.id);
         return [
-          `<strong>${escapeHtml(project.name)}</strong><div class="small muted">${escapeHtml(project.client || '')}</div>`,
+          `${entityButton('project', project.id, project.name)}<div class="small muted">${escapeHtml(project.client || '')}</div>`,
           project.completed ? '<span class="status paid">Завершён</span>' : '<span class="status sent">Активен</span>',
           `<div style="display:flex;gap:5px;align-items:center"><input class="inline-input" style="width:78px" type="number" min="0" step="0.01" data-project-rate="${project.id}" value="${num(project.billRate)}"><span>${escapeHtml(project.currency || '€')}</span></div>`,
           money(stats.revenue, project.currency),
@@ -2366,7 +2381,7 @@
         });
         const weekCells = weekTotals.map(hours => `<td class="num object-week-cell">${hours ? trimNumber(hours, 2, true) : ''}</td>`).join('');
         const total = dayHours.reduce((sum, hours) => sum + hours, 0);
-        return [`<strong>${escapeHtml(project.name)}</strong>`, dayCells, weekCells, total.toFixed(2), weekTotals];
+        return [entityButton('project', project.id, project.name), dayCells, weekCells, total.toFixed(2), weekTotals];
       });
       const grandTotal = allDayTotals.reduce((sum, hours) => sum + hours, 0);
       const colgroup = `<colgroup><col class="object-col">${dayLabels.map(() => '<col class="object-day-col">').join('')}${weekRanges.map(() => '<col class="object-week-col">').join('')}<col class="object-total-col"></colgroup>`;
@@ -2443,7 +2458,7 @@
     function renderInvoices() {
       byId('invoicesTable').innerHTML = table(['Счет', 'Объект', 'Период работ', 'Дата счета', 'Срок оплаты', 'Сумма', 'Статус', ''], state.invoices.map(invoice => {
         const project = getProject(invoice.projectId);
-        return [`<strong>${escapeHtml(invoice.number || 'Без номера')}</strong><div class="small muted">${escapeHtml(invoice.notes || '')}</div>`, escapeHtml(project?.name || ''), `${invoice.periodFrom || ''} — ${invoice.periodTo || ''}`, invoice.date || '', invoice.dueDate || '', money(invoice.amount, project?.currency), statusBadge(invoice), `<div class="row-actions"><button title="Отметить оплаченным" onclick="markInvoicePaid('${invoice.id}')">Оплачен</button><button class="icon" title="Удалить" onclick="deleteInvoice('${invoice.id}')">×</button></div>`];
+        return [`<strong>${escapeHtml(invoice.number || 'Без номера')}</strong><div class="small muted">${escapeHtml(invoice.notes || '')}</div>`, entityButton('project', project?.id, project?.name || ''), `${invoice.periodFrom || ''} — ${invoice.periodTo || ''}`, invoice.date || '', invoice.dueDate || '', money(invoice.amount, project?.currency), statusBadge(invoice), `<div class="row-actions"><button title="Отметить оплаченным" onclick="markInvoicePaid('${invoice.id}')">Оплачен</button><button class="icon" title="Удалить" onclick="deleteInvoice('${invoice.id}')">×</button></div>`];
       }), 'Счета еще не добавлены');
     }
     function mandateAttention(item) {
@@ -2759,6 +2774,7 @@
       const sources = state.telegram.inbox.filter(item => sourceIds.has(item.id) && item.source?.localFile);
       const origin = CLOUD_API.replace(/\/api\/state$/, '');
       related.innerHTML = [
+        sheet && getProject(sheet.projectId) ? entityButton('project', sheet.projectId, 'Карточка объекта') : '',
         alternatives.length ? `<select aria-label="Открыть другой табель" id="relatedSheetPicker"><option value="">Другой объект / месяц</option>${alternatives.map(item => `<option value="${escapeHtml(item.id)}">${escapeHtml(getProject(item.projectId)?.name || 'Объект')} · ${escapeHtml(monthDisplay(sheetMonth(item)))}</option>`).join('')}</select>` : '',
         ...sources.map(item => `<a class="button" target="_blank" rel="noopener" href="${origin}/api/telegram/source/${encodeURIComponent(item.id)}">${escapeHtml(item.source.fileName || 'Оригинал табеля')}</a>`)
       ].join('');
@@ -2797,7 +2813,7 @@
         const payroll = rowHours * num(person?.rate);
         const mobileSummary = mobile ? ` · ${trimNumber(rowHours, 2, true)} ч` : '';
         const resultCells = mobile ? '' : `<td class="num row-total-hours" data-row="${rowIndex}">${rowHours.toFixed(2)}</td><td class="num row-total-payroll" data-row="${rowIndex}">${money(payroll, person?.currency)}</td>`;
-        return `<tr><td title="${escapeHtml(person?.name || '')}"><strong class="person-name">${escapeHtml(person?.name || '')}</strong><span class="person-rate muted">${money(person?.rate, person?.currency)} / час${mobileSummary}</span></td>${hoursCells}${resultCells}</tr>`;
+        return `<tr><td title="${escapeHtml(person?.name || '')}">${entityButton('person', person?.id, person?.name || '')}<span class="person-rate muted">${money(person?.rate, person?.currency)} / час${mobileSummary}</span></td>${hoursCells}${resultCells}</tr>`;
       }).join('');
       const colgroup = `<colgroup><col class="person-col">${dayLabels.map(() => '<col class="day-col">').join('')}${mobile ? '' : '<col class="total-col"><col class="total-col">'}</colgroup>`;
       const weekBands = mobile
@@ -2822,7 +2838,7 @@
         return acc;
       }, { hours: 0, payroll: 0, revenue: 0, profit: 0 });
       byId('payrollMetrics').innerHTML = [metric('Часы', totals.hours.toFixed(2), 'По выбранному периоду'), metric('К выплате', money(totals.payroll), 'Сумма зарплат'), metric('Прибыль', money(totals.profit), 'Доход объекта минус зарплата')].join('');
-      byId('payrollTable').innerHTML = table(['Период', 'Сотрудник', 'Объект', 'Часы', 'Ставка', 'К выплате', 'Доход', 'Прибыль'], rows.map(row => [selectedPersonId ? 'Все записи' : periodLabel(row), escapeHtml(row.personName), escapeHtml(row.projectName), row.hours.toFixed(2), money(row.rate, row.currency), money(row.payroll, row.currency), money(row.revenue, row.projectCurrency), `<span class="${row.profit >= 0 ? 'positive' : 'negative'}">${money(row.profit, row.projectCurrency)}</span>`]), 'По выбранным фильтрам нет начислений');
+      byId('payrollTable').innerHTML = table(['Период', 'Сотрудник', 'Объект', 'Часы', 'Ставка', 'К выплате', 'Доход', 'Прибыль'], rows.map(row => [selectedPersonId ? 'Все записи' : periodLabel(row), entityButton('person', row.personId, row.personName), entityButton('project', row.projectId, row.projectName), row.hours.toFixed(2), money(row.rate, row.currency), money(row.payroll, row.currency), money(row.revenue, row.projectCurrency), `<span class="${row.profit >= 0 ? 'positive' : 'negative'}">${money(row.profit, row.projectCurrency)}</span>`]), 'По выбранным фильтрам нет начислений');
     }
     function aggregatePayrollByProject(rows) {
       const grouped = new Map();
@@ -2980,9 +2996,9 @@
         const total = items.reduce((sum, item) => sum + item.payroll, 0);
         const projectName = items[0].projectName;
         return `<div class="settlement-project">
-          <div class="settlement-project-head"><strong>${escapeHtml(projectName)}</strong><span>${items.length} чел. · ${formatAmount(total)} ${escapeHtml(currencyWord(items[0].currency))}</span></div>
+          <div class="settlement-project-head">${entityButton('project', items[0].projectId, projectName)}<span>${items.length} чел. · ${formatAmount(total)} ${escapeHtml(currencyWord(items[0].currency))}</span></div>
           ${items.map(item => `<div class="settlement-person">
-            <strong>${escapeHtml(item.personName)}</strong>
+            ${entityButton('person', item.personId, item.personName)}
             <span class="hours">${settlementDetailHtml(item)}</span>
             <span class="amount">${formatAmount(item.payroll)} ${escapeHtml(currencyWord(item.currency))}</span>
             <button type="button" class="${settled ? '' : 'good'}" onclick="toggleSettlement('${item.month}','${item.projectId}','${item.personId}')">${settled ? 'Вернуть в долг' : item.payroll <= 0 && item.advanceDeduction ? '✓ Удержано' : '✓ Выплачено'}</button>
@@ -3975,6 +3991,35 @@
       updateSheetPeopleEntries(sheet, personIds);
       render();
     }
+    function entityButton(kind, id, name) {
+      return id ? `<button type="button" class="entity-link" data-detail-kind="${kind}" data-detail-id="${escapeHtml(id)}">${escapeHtml(name)}</button>` : escapeHtml(name);
+    }
+    function showEntityDetails(kind, id) {
+      const projectMode = kind === 'project';
+      const entity = projectMode ? getProject(id) : getPerson(id);
+      if (!entity) return;
+      const dialog = byId('entityDetails');
+      byId('entityTitle').textContent = entity.name;
+      const rows = state.timesheets.filter(sheet => projectMode ? sheet.projectId === id : sheet.entries.some(row => row.personId === id && row.hours.some(value => num(value) > 0)))
+        .sort((a, b) => sheetMonth(b).localeCompare(sheetMonth(a)))
+        .map(sheet => {
+          const entries = projectMode ? sheet.entries.filter(row => row.hours.some(value => num(value) > 0)) : sheet.entries.filter(row => row.personId === id);
+          const hours = entries.reduce((sum, row) => sum + row.hours.reduce((total, value) => total + num(value), 0), 0);
+          const related = projectMode
+            ? entries.map(row => entityButton('person', row.personId, getPerson(row.personId)?.name || 'Сотрудник')).join(' ')
+            : entityButton('project', sheet.projectId, getProject(sheet.projectId)?.name || 'Объект');
+          return [escapeHtml(monthDisplay(sheetMonth(sheet))), related, formatHours(hours), `<button type="button" data-detail-sheet="${escapeHtml(sheet.id)}">Открыть табель</button>`];
+        });
+      byId('entityContents').innerHTML = table(['Месяц', projectMode ? 'Сотрудники' : 'Объект', 'Часы', ''], rows, 'Связанных табелей нет');
+      if (!dialog.open) dialog.showModal();
+      byId('entityContents').scrollTop = 0;
+    }
+    document.addEventListener('click', event => {
+      const entity = event.target.closest?.('[data-detail-kind]');
+      if (entity) showEntityDetails(entity.dataset.detailKind, entity.dataset.detailId);
+      const sheet = event.target.closest?.('[data-detail-sheet]');
+      if (sheet) { byId('entityDetails').close(); openSheetForEditing(sheet.dataset.detailSheet); }
+    });
     function selectSheet(id) {
       creatingSheet = false;
       newSheetPersonIds = new Set();
