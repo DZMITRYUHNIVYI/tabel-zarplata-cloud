@@ -531,13 +531,27 @@ async function askOpenAi(record, attachment, reviewHint = '', retry = false) {
         try { views = await timesheetPhotoViews(attachment.bytes, retry); }
         catch { /* Keep the original when an image format cannot be normalized. */ }
       }
-      if (views.length > 1) content.push({ type: 'input_text', text: 'Это варианты поворота одного и того же листа, не разные страницы. Выбери вариант, где текст расположен правильно. Читай только один вариант, не объединяй строки.' });
-      for (const image_url of views.length ? views.map(bytes => 'data:image/jpeg;base64,' + bytes.toString('base64')) : [dataUrl]) {
-        content.push({ type: 'input_image', image_url, detail: 'high' });
+      const jpegUrl = bytes => 'data:image/jpeg;base64,' + bytes.toString('base64');
+      let choice = 0;
+      if (views.length > 1) {
+        const options = [{ type: 'input_text', text: 'Выбери вариант, где печатные заголовки табеля читаются слева направо и не перевёрнуты. Не извлекай часы и даты. Верни только JSON {"orientationIndex":0}, заменив 0 номером варианта.' }];
+        views.forEach((bytes, index) => {
+          options.push({ type: 'input_text', text: 'Вариант ' + index });
+          options.push({ type: 'input_image', image_url: jpegUrl(bytes), detail: 'low' });
+        });
+        const orientation = (await requestDocumentAnalysis(options)).orientationIndex;
+        if (!Number.isInteger(orientation) || orientation < 0 || orientation >= views.length) throw new Error('Не удалось определить ориентацию табеля.');
+        choice = orientation;
+        content.push({ type: 'input_text', text: 'Перепиши только строки, где в левой колонке видна рукописная дата. Не дополняй таблицу предполагаемыми датами. Для каждого дня сверяй его дату и чистые часы строго в одной строке.' });
       }
+      content.push({ type: 'input_image', image_url: views.length ? jpegUrl(views[choice]) : dataUrl, detail: 'high' });
     }
     else content.push({ type: 'input_file', filename: record.source?.fileName || 'telegram-file', file_data: dataUrl });
   }
+  return requestDocumentAnalysis(content);
+}
+
+async function requestDocumentAnalysis(content) {
   const controller = new AbortController();
   let timedOut = false;
   let timer;
