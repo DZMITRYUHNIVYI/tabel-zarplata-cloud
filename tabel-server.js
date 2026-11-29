@@ -29,6 +29,7 @@ const ownerAuth = createOwnerAuth({ passwordHash: process.env.OWNER_PASSWORD_HAS
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY || '';
 // Full vision model is materially more reliable on handwritten tables than the mini variant.
 const OPENAI_MODEL = process.env.OPENAI_MODEL || 'gpt-4.1';
+const OPENAI_TIMESHEET_MODEL = 'gpt-5.4';
 const TELEGRAM_FILES_DIR = path.join(DATA_DIR, 'telegram-files');
 const TELEGRAM_FILE_LIMIT = 20 * 1024 * 1024;
 const AI_PROCESSING = new Set();
@@ -523,6 +524,9 @@ async function askOpenAi(record, attachment, reviewHint = '', retry = false) {
   const individualRule = record.kind === 'timesheet' ? '\nЕсли у каждого сотрудника есть собственная строка с числами под датами, это индивидуальный табель, даже если справа или в шапке есть итоги. Заполни entries и dailyHours для каждой строки; последний столбец «Итого» не является днём. Не используй crew_totals или shared_schedule для такой таблицы. Перед ответом убедись: если в summary сказано, что личные часы по дням указаны, entries не должны быть пустыми.' : '';
   const shiftRule = record.kind === 'timesheet' ? '\nДля табеля со сменами считай дату каждой строки из колонки Datum, а не из названия файла. Если цифра месяца неясна или соседние даты противоречат друг другу, верни dateUncertain: true. Для каждой строки с началом и концом добавь к dailyHours startTime и endTime в HH:MM, breakMinutes в минутах (0 только если колонка явно пуста, null если неразборчиво). Hours бери из колонки чистых часов, а totalHours из общего итога; не подгоняй их. Не считай время начала или конца количеством часов.' : '';
   const content = [{ type: 'input_text', text: `${aiInstructions(record)}${signaturePrompt}${sharedPrompt}${headerRule}${individualRule}${shiftRule}${reviewHint}${calendarRule}\n\nПодпись к сообщению: ${record.source?.caption || 'нет'}` }];
+  if (record.kind === 'timesheet') {
+    content.push({ type: 'input_text', text: 'Для рукописных смен проверь каждую заполненную строку отдельно: дата и чистые часы должны быть из одной строки. Не добавляй даты, которых не видно. Не заменяй записанные часы расчётными и не подгоняй их под итог. Неразборчивый месяц отметь как dateUncertain, не выбирай его по догадке.' });
+  }
   if (attachment) {
     const dataUrl = `data:${attachment.mimeType};base64,${attachment.bytes.toString('base64')}`;
     if (attachment.mimeType.startsWith('image/')) {
@@ -548,10 +552,10 @@ async function askOpenAi(record, attachment, reviewHint = '', retry = false) {
     }
     else content.push({ type: 'input_file', filename: record.source?.fileName || 'telegram-file', file_data: dataUrl });
   }
-  return requestDocumentAnalysis(content);
+  return requestDocumentAnalysis(content, record.kind === 'timesheet');
 }
 
-async function requestDocumentAnalysis(content) {
+async function requestDocumentAnalysis(content, isTimesheet = false) {
   const controller = new AbortController();
   let timedOut = false;
   let timer;
@@ -566,7 +570,11 @@ async function requestDocumentAnalysis(content) {
     const request = fetch('https://api.openai.com/v1/responses', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${OPENAI_API_KEY}` },
-      body: JSON.stringify({ model: OPENAI_MODEL, input: [{ role: 'user', content }], temperature: 0 }),
+      body: JSON.stringify({
+        model: isTimesheet ? OPENAI_TIMESHEET_MODEL : OPENAI_MODEL,
+        input: [{ role: 'user', content }],
+        ...(isTimesheet ? { reasoning: { effort: 'medium' } } : { temperature: 0 }),
+      }),
       signal: controller.signal,
     });
     const response = await Promise.race([request, timeout]);
