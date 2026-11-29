@@ -936,6 +936,7 @@ async function processTelegramIncoming(recordId, manual = false) {
     const current = fs.existsSync(STATE_FILE) ? readJson(STATE_FILE) : null;
     const record = current?.telegram?.inbox?.find(item => item.id === recordId);
     if (!record) throw new Error('Сообщение не найдено.');
+    if (!manual && !canQueueIncoming(record)) return { ignored: true };
     if (manual && (record.autoApplied || !['received', 'failed', 'needs_review'].includes(record.status))) {
       return { ok: false, error: 'Эту запись нельзя обработать повторно.' };
     }
@@ -950,12 +951,13 @@ async function processTelegramIncoming(recordId, manual = false) {
     const localPath = localName && localName === path.basename(localName) && !/[\\/]/.test(localName) && !['.', '..'].includes(localName)
       ? path.join(TELEGRAM_FILES_DIR, localName) : '';
     const mimeType = record.source?.mimeType || ({ '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.pdf': 'application/pdf' })[path.extname(localPath).toLowerCase()];
-    const attachment = manual && localPath && mimeType && fs.existsSync(localPath) && fs.lstatSync(localPath).isFile()
+    const attachment = localPath && mimeType && fs.existsSync(localPath) && fs.lstatSync(localPath).isFile()
       ? { bytes: fs.readFileSync(localPath), filePath: localPath, mimeType }
       : await downloadTelegramAttachment(record);
     let latest = fs.existsSync(STATE_FILE) ? readJson(STATE_FILE) : null;
     let latestRecord = latest?.telegram?.inbox?.find(item => item.id === recordId);
     if (!latest || !latestRecord) throw new Error('Сообщение изменилось во время обработки.');
+    if (latestRecord.status !== 'processing') return { ignored: true };
     if (latestRecord.kind === 'timesheet' && attachment) {
       const hash = bytes => createHash('sha256').update(bytes).digest('hex');
       const digest = hash(attachment.bytes);
@@ -1079,6 +1081,12 @@ function queueTelegramProcessing(recordId) {
   drainAiQueue();
 }
 
+function canQueueIncoming(item) {
+  if (!item || item.hiddenAt || item.autoApplied || !['received', 'processing'].includes(item.status)) return false;
+  if (!['timesheet', 'salary_advance', 'company_funds', 'advance', 'receipt', 'compensation', 'mandate'].includes(item.kind)) return false;
+  return Boolean(item.source?.fileId || item.source?.localFile || (item.kind !== 'mandate' && item.source?.caption?.trim()));
+}
+
 function drainAiQueue() {
   while (AI_PROCESSING.size < AI_CONCURRENCY && AI_QUEUE.length) {
     const recordId = AI_QUEUE.shift();
@@ -1089,17 +1097,16 @@ function drainAiQueue() {
   }
 }
 
-function recoverInterruptedAiProcessing() {
-  if (!fs.existsSync(STATE_FILE)) return;
-  const current = readJson(STATE_FILE);
-  const interrupted = (current.telegram?.inbox || []).filter(item => item.status === 'processing');
-  if (!interrupted.length) return;
+function recoverPendingAiProcessing() {
+  const current = readState().state;
+  const pending = (current?.telegram?.inbox || []).filter(canQueueIncoming);
+  const interrupted = pending.filter(item => item.status === 'processing');
   interrupted.forEach(item => {
     item.status = 'received';
     item.error = 'Обработка восстановлена после перезапуска сервера.';
   });
-  writeSystemState(current);
-  interrupted.forEach(item => queueTelegramProcessing(item.id));
+  if (interrupted.length) writeSystemState(current);
+  pending.reverse().forEach(item => queueTelegramProcessing(item.id));
 }
 
 function messageKind(state, chatId) {
@@ -1291,7 +1298,7 @@ const server = http.createServer(async (req, res) => {
       }
       const update = JSON.parse(await readBody(req));
       const result = appendTelegramIncoming(update);
-      if (result.record?.kind && !['unconfigured', 'approval', 'russo'].includes(result.record.kind)) queueTelegramProcessing(result.record.id);
+      if (canQueueIncoming(result.record)) queueTelegramProcessing(result.record.id);
       return send(res, 200, JSON.stringify({ ok: true, ...result }), 'application/json; charset=utf-8');
     }
 
@@ -1324,6 +1331,6 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, HOST, () => {
   console.log(`Tabel app server: http://localhost:${PORT}/tabel-zarplata-app.html`);
-  recoverInterruptedAiProcessing();
+  recoverPendingAiProcessing();
   void registerTelegramWebhook();
 });
