@@ -221,8 +221,11 @@ function writeState(payload) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   const current = fs.existsSync(STATE_FILE) ? readJson(STATE_FILE) : null;
   const incoming = cleanClientState(payload);
+  delete incoming._strictRevision;
   const clientBaseRevision = payload._clientBaseRevision || null;
-  const validation = validateIncomingState(current, incoming, clientBaseRevision);
+  const validation = payload._strictRevision === true && revisionOf(current) && clientBaseRevision !== revisionOf(current)
+    ? { ok: false, reason: 'stale_revision' }
+    : validateIncomingState(current, incoming, clientBaseRevision);
   if (!validation.ok) return { ok: false, status: 409, ...validation, current };
   const previousRevision = revisionOf(current);
   const nextState = stampState(incoming, previousRevision);

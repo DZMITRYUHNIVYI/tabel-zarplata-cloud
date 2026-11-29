@@ -1766,6 +1766,8 @@
     let cloudReady = false;
     let cloudSaveTimer = null;
     let serverRevision = null;
+    let cloudBase = null;
+    let cloudSaveQueue = Promise.resolve();
     let handlingCloudConflict = false;
     let state = loadState();
     let activeSheetId = state.timesheets[0]?.id || null;
@@ -1921,11 +1923,41 @@
       clearTimeout(cloudSaveTimer);
       cloudSaveTimer = setTimeout(saveCloudState, 350);
     }
-    async function saveCloudState() {
+    function saveCloudState() {
+      const save = cloudSaveQueue.then(() => flushCloudState());
+      cloudSaveQueue = save.catch(() => false);
+      return save;
+    }
+    function mergeCloudChanges(base, local, remote) {
+      const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+      const object = value => value && typeof value === 'object' && !Array.isArray(value);
+      const merge = (before, edited, current, path = '') => {
+        if (equal(before, edited)) return current;
+        if (equal(before, current) || equal(edited, current)) return edited;
+        if (path === 'telegram.inbox' && [before, edited, current].every(Array.isArray)) {
+          const index = rows => new Map(rows.map(row => [row.id, row]));
+          const [original, updated, latest] = [before, edited, current].map(index);
+          if ([original, updated, latest].some((map, i) => map.has(undefined) || map.size !== [before, edited, current][i].length)) throw new Error('conflict');
+          return [...new Set([...latest.keys(), ...updated.keys()])].map(id =>
+            merge(original.get(id), updated.get(id), latest.get(id), 'inboxRecord')).filter(Boolean);
+        }
+        if (path !== 'inboxRecord' && [before, edited, current].every(object)) {
+          return Object.fromEntries([...new Set([...Object.keys(current), ...Object.keys(edited)])].flatMap(key => {
+            const value = !path && key.startsWith('_') ? current[key] : merge(before[key], edited[key], current[key], path ? path + '.' + key : key);
+            return value === undefined ? [] : [[key, value]];
+          }));
+        }
+        throw new Error('conflict');
+      };
+      return merge(base, local, remote);
+    }
+    async function flushCloudState() {
       if (!isCloudMode || !cloudReady) return false;
       try {
+        for (let attempt = 0; attempt < 4; attempt++) {
         const payload = JSON.parse(JSON.stringify(state));
         payload._clientBaseRevision = serverRevision;
+        payload._strictRevision = true;
         const response = await fetch(CLOUD_API, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1933,15 +1965,31 @@
         });
         const result = await response.json().catch(() => ({}));
         if (response.status === 409) {
+          if (cloudBase && result.current && attempt < 3) {
+            const remote = normalizeState(result.current);
+            try {
+              state = mergeCloudChanges(cloudBase, state, remote);
+              cloudBase = JSON.parse(JSON.stringify(remote));
+              serverRevision = remote._serverRevision || result.revision;
+              saveLocalState();
+              continue;
+            } catch (error) {
+              if (error.message !== 'conflict') throw error;
+            }
+          }
           handleCloudConflict(result);
           return false;
         }
         if (response.ok) {
+          delete payload._clientBaseRevision;
+          delete payload._strictRevision;
+          cloudBase = payload;
           serverRevision = result.revision || serverRevision;
           if (result.savedAt) state._savedAt = result.savedAt;
           if (result.revision) state._serverRevision = result.revision;
         }
         return response.ok;
+        }
       } catch (error) {
         console.warn('Не удалось сохранить данные на сервере', error);
         return false;
@@ -1954,13 +2002,14 @@
       backupLocalState();
       if (result.current) {
         state = normalizeState(result.current);
+        cloudBase = JSON.parse(JSON.stringify(state));
         serverRevision = result.current._serverRevision || result.revision || serverRevision;
         activeSheetId = getSheet(activeSheetId) ? activeSheetId : state.timesheets[0]?.id || null;
         saveLocalState();
         render({ skipSave: true });
       }
       handlingCloudConflict = false;
-      alert('Данные на сервере были новее. Программа обновила актуальную базу и не дала старой вкладке перезаписать часы.');
+      alert('Не удалось безопасно объединить изменения. Открыта актуальная версия с сервера; локальная копия сохранена. Проверьте изменённую запись перед повторным сохранением.');
     }
     async function pushLocalStateToCloud() {
       const localCandidate = bestLocalState();
@@ -2009,6 +2058,7 @@
           }
           backupLocalState();
           state = normalizeState(payload.state);
+          cloudBase = JSON.parse(JSON.stringify(state));
           const reconciledChats = reconcileKnownTelegramChats(state);
           activeSheetId = state.timesheets[0]?.id || null;
           serverRevision = payload.revision || state._serverRevision || serverRevision;
