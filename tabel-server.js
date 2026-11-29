@@ -326,11 +326,9 @@ function projectTokenMatch(left, right) {
   };
 }
 
-function matchPerson(people, name) {
+function rankPeople(people, name) {
   const needle = compactName(name);
-  if (!needle) return null;
-  const exact = people.filter(person => compactName(person.name) === needle);
-  if (exact.length) return exact.length === 1 ? { person: exact[0], confidence: 1 } : null;
+  if (!needle) return [];
   const variants = value => {
     const words = compactName(value).split(' ');
     const canonical = words.map(word => ({ ANDREY: 'ANDREI', DZIANIS: 'DENIS' })[word] || word);
@@ -341,9 +339,20 @@ function matchPerson(people, name) {
       : canonical;
     return [value, canonical.join(' '), withoutPatronymic.join(' ')];
   };
-  const ranked = people
-    .map(person => ({ person, confidence: Math.max(...variants(person.name).flatMap(left => variants(name).map(right => nameSimilarity(left, right)))) }))
+  const ordered = value => compactName(value).split(' ').sort().join(' ');
+  const query = variants(name);
+  return people
+    .map(person => ({ person, confidence: Math.max(...variants(person.name).flatMap(left => query.map(right => {
+      const a = ordered(left);
+      const b = ordered(right);
+      const shared = a.split(' ').some(word => b.split(' ').includes(word));
+      return Math.max(nameSimilarity(left, right), shared ? nameSimilarity(a, b) : 0);
+    }))) }))
     .sort((a, b) => b.confidence - a.confidence);
+}
+
+function matchPerson(people, name) {
+  const ranked = rankPeople(people, name);
   return ranked[0]?.confidence >= 0.8 && ranked[0].confidence - (ranked[1]?.confidence || 0) >= 0.06 ? ranked[0] : null;
 }
 
@@ -744,8 +753,11 @@ function buildAiDraft(state, record, analysis) {
     const recognized = new Set([...Object.values(draft.monthEntries).flat(), ...draft.employeeTotals.filter(row => row.personId)].map(entry => compactName(entry.personName)));
     draft.excludedPeople = [...new Set(draft.excludedPeople.filter(name => {
       if (recognized.has(compactName(name))) return false;
-      return !matchPerson(state.people || [], name);
+      const match = matchPerson(state.people || [], name);
+      return !match || !observed.has(match.person.id) && !draft.employeeTotals.some(row => row.personId === match.person.id);
     }))];
+    draft.personSuggestions = draft.excludedPeople.map(name => ({ name, candidates: rankPeople(state.people || [], name)
+      .filter(candidate => candidate.confidence >= 0.65).slice(0, 3).map(candidate => candidate.person.name) }));
   }
   return draft;
 }
