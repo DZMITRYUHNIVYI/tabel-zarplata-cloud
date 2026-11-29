@@ -3135,6 +3135,29 @@
     function renderReviewHours() {
       const editor = byId('reviewHoursEditor');
       if (!editor) return;
+      const monthPicker = byId('telegramReviewMonth');
+      const months = Object.keys(reviewMonthEntries);
+      if (monthPicker) {
+        monthPicker.disabled = months.length > 1;
+        if (months.length === 1) monthPicker.value = months[0];
+        monthPicker.onchange = () => {
+          const next = monthPicker.value;
+          const [previous] = Object.keys(reviewMonthEntries);
+          if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(next) || next === previous || monthPicker.disabled) {
+            monthPicker.value = previous || '';
+            return;
+          }
+          if (!collectReviewHours(true)) { monthPicker.value = previous || ''; return; }
+          const rows = previous ? reviewMonthEntries[previous] : [];
+          if (rows.some(row => row.hours.slice(monthDayCount(next)).some(hours => hours > 0))) {
+            monthPicker.value = previous;
+            alert('В новом месяце нет некоторых заполненных дней. Сначала проверьте эти часы.');
+            return;
+          }
+          reviewMonthEntries = { [next]: rows };
+          renderReviewHours();
+        };
+      }
       const options = peopleAlphabetically().map(person => `<option value="${escapeHtml(person.id)}">${escapeHtml(person.name)}</option>`).join('');
       const sections = Object.keys(reviewMonthEntries).sort().map(month => {
         const count = monthDayCount(month);
