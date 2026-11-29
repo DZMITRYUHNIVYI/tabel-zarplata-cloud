@@ -932,13 +932,18 @@ async function processTelegramIncoming(recordId, manual = false) {
     if (latestRecord.kind === 'timesheet' && attachment) {
       const firstDraft = buildAiDraft(latest, latestRecord, analysis);
       const hint = reviewedTimesheetHint(latest, latestRecord, firstDraft);
-      if (hint && !isReadyDraft({ ...latestRecord, ai: firstDraft })) {
+      const hasDiscrepancy = firstDraft.warnings.length > 0;
+      const checkOriginal = hasDiscrepancy
+        ? '\nПервое чтение выявило расхождение. Перечитай оригинал независимо. Если фото повёрнуто, сначала определи ориентацию бланка. Для каждой заполненной строки отдельно проследи от даты до правого столбца чистых часов и сверь начало, конец и перерыв. Не добавляй даты из пустых строк и не подгоняй часы под итог. Если месяц неясен, отметь dateUncertain.'
+        : '';
+      if ((hint || checkOriginal) && !isReadyDraft({ ...latestRecord, ai: firstDraft })) {
         try {
-          const retry = await askOpenAi(latestRecord, attachment, hint);
+          const retry = await askOpenAi(latestRecord, attachment, hint + checkOriginal);
           const secondDraft = buildAiDraft(latest, latestRecord, retry);
           const count = draft => Object.values(draft.monthEntries || {}).flat().length;
           const secondReady = isReadyDraft({ ...latestRecord, ai: secondDraft });
           if (secondDraft.projectId === firstDraft.projectId && (count(secondDraft) > count(firstDraft)
+            || (hasDiscrepancy && count(secondDraft) >= count(firstDraft) && secondDraft.warnings.length < firstDraft.warnings.length)
             || (count(firstDraft) === 0 && (secondDraft.employeeTotals?.length || 0) > (firstDraft.employeeTotals?.length || 0))
             || (secondReady && count(secondDraft) === count(firstDraft)))) analysis = retry;
         } catch (error) {
