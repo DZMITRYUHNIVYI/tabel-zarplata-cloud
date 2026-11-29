@@ -326,6 +326,9 @@ function projectTokenMatch(left, right) {
   };
 }
 
+const cyrillicNameLetters = Object.fromEntries(Array.from('АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯІЇЄЎ', (letter, index) => [letter,
+  'A B V G D E E ZH Z I Y K L M N O P R S T U F KH TS CH SH SHCH - Y - E YU YA I YI YE U'.split(' ')[index]]));
+
 function rankPeople(people, name) {
   const needle = compactName(name);
   if (!needle) return [];
@@ -337,7 +340,11 @@ function rankPeople(people, name) {
       ? canonical.filter((word, index) => !(index > 0 && /(?:OVICH|EVICH|OVYCH|EVYCH|ОВИЧ|ЕВИЧ|ОВНА|ЕВНА)$/.test(word)
         && (index === 1 || /^(?:STANISLAV|СТАНИСЛАВ)/.test(word))))
       : canonical;
-    return [value, canonical.join(' '), withoutPatronymic.join(' ')];
+    const raw = [compactName(value), canonical.join(' '), withoutPatronymic.join(' ')];
+    return [...new Set(raw.flatMap(variant => {
+      const latin = variant.replace(/[А-ЯЁІЇЄЎ]/g, letter => cyrillicNameLetters[letter]).replace(/-/g, '');
+      return [variant, latin, latin.replace(/KH/g, 'H')];
+    }))];
   };
   const ordered = value => compactName(value).split(' ').sort().join(' ');
   const query = variants(name);
@@ -345,6 +352,7 @@ function rankPeople(people, name) {
     .map(person => ({ person, confidence: Math.max(...variants(person.name).flatMap(left => query.map(right => {
       const a = ordered(left);
       const b = ordered(right);
+      if (a === b) return 1;
       const shared = a.split(' ').some(word => b.split(' ').includes(word));
       return Math.max(nameSimilarity(left, right), shared ? nameSimilarity(a, b) : 0);
     }))) }))
@@ -534,6 +542,7 @@ async function askOpenAi(record, attachment, reviewHint = '', retry = false) {
   const shiftRule = record.kind === 'timesheet' ? '\nДля табеля со сменами считай дату каждой строки из колонки Datum, а не из названия файла. Если цифра месяца неясна или соседние даты противоречат друг другу, верни dateUncertain: true. Для каждой строки с началом и концом добавь к dailyHours startTime и endTime в HH:MM, breakMinutes в минутах (0 только если колонка явно пуста, null если неразборчиво). Hours бери из колонки чистых часов, а totalHours из общего итога; не подгоняй их. Не считай время начала или конца количеством часов.' : '';
   const content = [{ type: 'input_text', text: `${aiInstructions(record)}${signaturePrompt}${sharedPrompt}${headerRule}${individualRule}${shiftRule}${reviewHint}${calendarRule}\n\nПодпись к сообщению: ${record.source?.caption || 'нет'}` }];
   if (record.kind === 'timesheet') {
+    content.push({ type: 'input_text', text: 'Перепиши имя сотрудника в исходном алфавите, без перевода или транслитерации. Для projectName возьми название или адрес из поля Baustelle / Unternehmen в шапке; не подставляй вид работ, логотип или адрес из печати ответственного.' });
     content.push({ type: 'input_text', text: 'Для рукописных смен проверь каждую заполненную строку отдельно: дата и чистые часы должны быть из одной строки. Не добавляй даты, которых не видно. Не заменяй записанные часы расчётными и не подгоняй их под итог. Неразборчивый месяц отметь как dateUncertain, не выбирай его по догадке.' });
   }
   if (attachment) {
