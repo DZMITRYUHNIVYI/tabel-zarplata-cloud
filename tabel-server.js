@@ -777,7 +777,7 @@ function isReadyDraft(record) {
     const monthEntries = draft.monthEntries && typeof draft.monthEntries === 'object'
       ? draft.monthEntries
       : { [draft.month || '']: draft.entries || [] };
-    return Boolean((draft.signaturePresent || draft.adminApproved) && (!draft.sharedSchedule || draft.adminApproved || draft.learnedSharedSchedule) && !(draft.warnings || []).length && draft.projectId && Object.values(monthEntries).some(entries => Array.isArray(entries) && entries.length));
+    return Boolean((draft.signaturePresent || draft.adminApproved) && (!draft.sharedSchedule || draft.adminApproved || draft.learnedSharedSchedule) && !(draft.warnings || []).length && !(draft.excludedPeople || []).length && draft.projectId && Object.entries(monthEntries).some(([month, entries]) => validMonth(month) && Array.isArray(entries) && entries.some(row => row.hours?.some(hours => Number(hours) > 0))));
   }
   if (record.kind === 'company_funds' && !['company_advance', 'receipt'].includes(draft.documentType)) return false;
   return Boolean(draft.personId && Number(draft.amount) > 0);
@@ -937,11 +937,11 @@ async function processTelegramIncoming(recordId, manual = false) {
     }
     if (record.kind === 'unconfigured') throw new Error('Сначала назначьте этому чату тип.');
     record.status = 'processing';
-    if (manual && record.kind === 'timesheet') record.reviewOnly = true;
+    if (manual && record.kind === 'timesheet') delete record.reviewOnly;
     record.processingStartedAt = new Date().toISOString();
     delete record.error;
     writeSystemState(current);
-    const reviewOnly = record.reviewOnly === true || (manual && record.kind === 'timesheet');
+    const reviewOnly = record.reviewOnly === true;
     const localName = record.source?.localFile;
     const localPath = localName && localName === path.basename(localName) && !/[\\/]/.test(localName) && !['.', '..'].includes(localName)
       ? path.join(TELEGRAM_FILES_DIR, localName) : '';
