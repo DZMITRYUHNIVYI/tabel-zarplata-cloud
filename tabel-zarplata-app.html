@@ -1440,6 +1440,44 @@
       overflow-wrap: anywhere;
     }
     #entityDetails::backdrop { background: #10262c66; }
+    #inbox .inbox-filters {
+      display: grid;
+      grid-template-columns: minmax(0, 2fr) minmax(140px, 1fr);
+      gap: 10px;
+      margin: 14px 0;
+    }
+    #inboxTable td:nth-child(3), #inboxTable td:nth-child(4) {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    #inboxTable tbody tr:nth-child(even) { background: #f5f8f7; }
+    #inboxTable tbody tr:hover { background: #edf5f1; }
+    #inboxTable [data-inbox-review] { background: #e0f2e9; color: #164a37; border-color: #b6d8c8; }
+    #inbox :focus-visible, #timesheets :focus-visible {
+      outline: 2px solid #1c6c9d;
+      outline-offset: 2px;
+    }
+    #hoursTable tbody td:first-child {
+      position: sticky;
+      left: 0;
+      z-index: 1;
+      background: #f5f8f7;
+      box-shadow: 1px 0 #d0dcda;
+    }
+    #sheetRelatedDocuments a { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
+    @media (max-width: 620px) {
+      #inbox .inbox-filters { grid-template-columns: minmax(0, 1fr); }
+      #inboxTable, #inboxTable tbody { display: block; min-width: 0; width: 100%; }
+      #inboxTable thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+      #inboxTable tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 8px; }
+      #inboxTable tbody td { min-width: 0; padding: 4px; border: 0; white-space: normal; overflow-wrap: anywhere; }
+      #inboxTable tbody td:nth-child(3), #inboxTable tbody td:nth-child(4),
+      #inboxTable tbody td:last-child, #inboxTable tbody td[colspan] { grid-column: 1 / -1; }
+      #inboxTable tbody td:first-child { font-weight: 700; }
+      #inboxTable tbody td:nth-child(2), #inboxTable tbody td:nth-child(6) { text-align: right; }
+      #inboxTable button, #inboxTable .button { min-height: 40px; white-space: normal; }
+      #inboxTable .row-actions { justify-content: flex-start; }
+    }
   </style>
 </head>
 <body>
@@ -1747,7 +1785,20 @@
         </div>
         <div class="panel-body">
           <div class="grid three" id="inboxMetrics"></div>
-          <div style="height:14px"></div>
+          <div class="inbox-filters">
+            <input id="inboxSearch" type="search" aria-label="Поиск во входящих" placeholder="Чат, файл, объект или сотрудник">
+            <select id="inboxStatusFilter" aria-label="Статус сообщения">
+              <option value="">Все статусы</option>
+              <option value="needs_review">Нужна проверка</option>
+              <option value="failed">Ошибки обработки</option>
+              <option value="received">Получено</option>
+              <option value="processing">Обрабатывается</option>
+              <option value="ready">Готово к внесению</option>
+              <option value="applied">Внесено</option>
+              <option value="duplicate">Дубли</option>
+              <option value="rejected">Исключено</option>
+            </select>
+          </div>
           <div class="table-wrap"><table id="inboxTable"></table></div>
           <div id="inboxReviewPanel" style="margin-top:14px"></div>
         </div>
@@ -3057,7 +3108,7 @@
       const person = getPerson(draft.personId);
       return `${person?.name || draft.personName || 'Сотрудник не определён'} · ${draft.amount ? money(draft.amount, draft.currency) : 'сумма не определена'}`;
     }
-    function renderInbox() {
+    function renderInbox(preserveReview = false) {
       const metrics = byId('inboxMetrics');
       const tableTarget = byId('inboxTable');
       if (!metrics || !tableTarget) return;
@@ -3073,7 +3124,13 @@
         metric('Готово к внесению', ready, 'Проверьте результат ИИ'),
         metric('Внесено', applied, 'Подтверждённые записи')
       ].join('');
-      const rows = [...inbox].sort((a, b) => String(b.receivedAt || '').localeCompare(String(a.receivedAt || ''))).map(item => {
+      const status = byId('inboxStatusFilter').value;
+      const query = byId('inboxSearch').value.trim().toLocaleLowerCase('ru-RU');
+      const matches = inbox.filter(item => (!status || item.status === status) && (!query ||
+        [item.source?.chatTitle, item.source?.fileName, item.source?.caption, incomingSummary(item),
+          item.ai?.personName, ...(item.ai?.entries || []).map(entry => entry.personName)]
+          .join(' ').toLocaleLowerCase('ru-RU').includes(query)));
+      const rows = matches.sort((a, b) => String(b.receivedAt || '').localeCompare(String(a.receivedAt || ''))).map(item => {
         const received = item.receivedAt ? new Date(item.receivedAt).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' }) : '';
         const canApply = item.status === 'ready';
         const chatSetup = item.kind === 'unconfigured'
@@ -3092,11 +3149,11 @@
           : '';
         return [incomingKindText(item.kind), escapeHtml(item.source?.chatTitle || 'Telegram'), escapeHtml(item.source?.fileName || item.source?.caption || 'Сообщение'), escapeHtml(incomingSummary(item)), `<span class="status ${incomingStatusClass(item.status)}">${statusText}</span>${errorDetails}`, received, actions];
       });
-      tableTarget.innerHTML = table(['Тип', 'Чат', 'Источник', 'Результат ИИ', 'Статус', 'Получено', ''], rows, 'Входящих сообщений из Telegram пока нет');
+      tableTarget.innerHTML = table(['Тип', 'Чат', 'Источник', 'Результат ИИ', 'Статус', 'Получено', ''], rows, query || status ? 'По выбранным фильтрам ничего не найдено' : 'Входящих сообщений из Telegram пока нет');
       tableTarget.querySelectorAll('button[data-inbox-review]').forEach(button => {
         button.addEventListener('click', () => openTelegramReview(button.dataset.inboxReview));
       });
-      renderInboxReview();
+      if (!preserveReview) renderInboxReview();
     }
     function setInboxHidden(id, hidden) {
       const item = state.telegram?.inbox?.find(record => record.id === id);
@@ -4714,6 +4771,8 @@ ${worksheets}
       render({ skipSave: true });
     });
     byId('inboxDeletedBtn').addEventListener('click', () => { showDeletedInbox = !showDeletedInbox; activeInboxReviewId = null; renderInbox(); });
+    byId('inboxSearch').addEventListener('input', () => renderInbox(true));
+    byId('inboxStatusFilter').addEventListener('change', () => renderInbox(true));
     byId('inboxTable').addEventListener('click', event => {
       const hide = event.target.closest('[data-inbox-hide]');
       const restore = event.target.closest('[data-inbox-restore]');
