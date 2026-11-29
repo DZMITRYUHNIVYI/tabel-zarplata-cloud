@@ -1778,6 +1778,14 @@
         </div>
         <div class="panel-body">
           <div class="grid three" id="inboxMetrics"></div>
+          <details class="panel" id="telegramHistoryAudit" style="margin-top:14px">
+            <summary style="padding:10px 14px;cursor:pointer">Сверка истории «ТАБЕЛИ»</summary>
+            <div class="panel-body">
+              <label for="telegramHistoryFile">Экспорт Telegram Desktop (result.json)</label>
+              <input id="telegramHistoryFile" type="file" accept=".json,application/json">
+              <div id="telegramHistoryResult" aria-live="polite" style="margin-top:10px"></div>
+            </div>
+          </details>
           <div class="inbox-filters">
             <input id="inboxSearch" type="search" aria-label="Поиск во входящих" placeholder="Чат, файл, объект или сотрудник">
             <select id="inboxStatusFilter" aria-label="Статус сообщения">
@@ -3057,6 +3065,61 @@
     }
     function incomingStatusText(status) {
       return ({ received: 'Получено', processing: 'ИИ обрабатывает', ready: 'Готово к проверке', needs_review: 'Нужна проверка', applied: 'Внесено', duplicate: 'Дубль', rejected: 'Исключено', failed: 'Ошибка обработки' })[status] || 'Ожидает';
+    }
+    function reconcileTelegramExport(exported, telegram) {
+      if (!Array.isArray(exported?.messages) || !['private_group', 'public_group', 'private_supergroup', 'public_supergroup'].includes(exported.type)) {
+        throw new Error('Нужен JSON-экспорт отдельной группы «ТАБЕЛИ» из Telegram Desktop.');
+      }
+      const id = String(exported.id ?? '');
+      if (!/^-?\d+$/.test(id) || (typeof exported.id === 'number' && !Number.isSafeInteger(exported.id))) {
+        throw new Error('В экспорте не удалось прочитать ID группы.');
+      }
+      const groupIds = new Set([id]);
+      if (!id.startsWith('-')) groupIds.add(exported.type.endsWith('supergroup') ? '-100' + id : '-' + id);
+      const chat = (telegram?.chats || []).find(item => item.purpose === 'timesheet' && groupIds.has(String(item.chatId)));
+      if (!chat) throw new Error('ID группы из экспорта не совпадает с настроенной группой табелей.');
+      const inbox = new Map();
+      (telegram.inbox || []).forEach(item => {
+        if (String(item.source?.chatId) !== String(chat.chatId) || item.reaction) return;
+        const messageId = String(item.source?.messageId ?? '');
+        if (messageId && !inbox.has(messageId)) inbox.set(messageId, item);
+      });
+      const rows = [];
+      const seen = new Set();
+      for (const message of exported.messages) {
+        if (message?.type !== 'message' || !(message.file || message.photo)) continue;
+        const messageId = String(message.id ?? '');
+        if (!/^\d+$/.test(messageId) || seen.has(messageId)) continue;
+        seen.add(messageId);
+        const item = inbox.get(messageId);
+        const attachment = String(message.file || message.photo);
+        const missing = /^\(/.test(attachment);
+        const path = missing ? '' : attachment;
+        rows.push({ messageId, date: String(message.date || ''), name: message.file_name || path.split(/[\\/]/).at(-1) || item?.source?.fileName || 'Вложение',
+          fileStatus: missing ? 'Не включено' : 'Путь указан',
+          status: !item ? 'Нет в программе' : item.hiddenAt ? 'Скрыто' : item.retryAt ? 'Ожидает повтора' : incomingStatusText(item.status), item });
+      }
+      return rows;
+    }
+    async function auditTelegramHistory(event) {
+      const input = event.target;
+      const file = input.files?.[0];
+      if (!file) return;
+      const target = byId('telegramHistoryResult');
+      try {
+        if (file.size > 50 * 1024 * 1024) throw new Error('JSON больше 50 МБ. Экспортируйте историю группы по частям.');
+        const rows = reconcileTelegramExport(JSON.parse((await file.text()).replace(/^\uFEFF/, '')), state.telegram);
+        const missing = rows.filter(row => !row.item).length;
+        const applied = rows.filter(row => row.item?.status === 'applied').length;
+        const absent = rows.filter(row => row.fileStatus === 'Не включено').length;
+        target.innerHTML = `<p>Сообщений с вложениями: <strong>${rows.length}</strong> · Внесено: <strong>${applied}</strong> · Нет в программе: <strong>${missing}</strong> · Не включено в экспорт: <strong>${absent}</strong></p>
+          <div class="table-wrap" style="max-height:420px;overflow:auto"><table>${table(['ID', 'Дата', 'Файл', 'В экспорте', 'В программе'],
+            rows.map(row => [row.messageId, escapeHtml(row.date), escapeHtml(row.name), row.fileStatus, row.status]), 'В экспорте нет сообщений с вложениями')}</table></div>`;
+      } catch (error) {
+        target.textContent = error instanceof SyntaxError ? 'Не удалось прочитать JSON-экспорт Telegram.' : error.message;
+      } finally {
+        input.value = '';
+      }
     }
     function incomingStatusClass(status) {
       if (status === 'applied') return 'paid';
@@ -4764,6 +4827,7 @@ ${worksheets}
     byId('inboxDeletedBtn').addEventListener('click', () => { showDeletedInbox = !showDeletedInbox; activeInboxReviewId = null; renderInbox(); });
     byId('inboxSearch').addEventListener('input', () => renderInbox(true));
     byId('inboxStatusFilter').addEventListener('change', () => renderInbox(true));
+    byId('telegramHistoryFile').addEventListener('change', auditTelegramHistory);
     byId('inboxTable').addEventListener('click', event => {
       const hide = event.target.closest('[data-inbox-hide]');
       const restore = event.target.closest('[data-inbox-restore]');
