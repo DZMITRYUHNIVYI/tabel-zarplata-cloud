@@ -3210,18 +3210,19 @@
               const saved = num(current.hours?.[i]);
               if (hours > 0 && saved > 0 && Math.abs(saved - hours) > 0.001) {
                 const date = month + '-' + String(i + 1).padStart(2, '0');
-                conflicts.push(`${date} · ${getPerson(entry.personId)?.name || 'сотрудник'}: сохранено ${saved} ч, в проверке ${hours} ч.`);
+                conflicts.push({ date, personId: entry.personId, saved, replacement: hours });
               }
             });
           }
         }
         if (conflicts.length) {
-          alert(['Сохранённые часы не изменены. Сверьте расхождения с оригиналом:', ...conflicts.slice(0, 8),
-            ...(conflicts.length > 8 ? ['Осталось расхождений: ' + (conflicts.length - 8)] : [])].join('\n'));
-          return;
+          const details = conflicts.map(({ date, personId, saved, replacement }) =>
+            `${date} · ${getPerson(personId)?.name || 'сотрудник'}: ${saved} → ${replacement} ч.`);
+          if (!confirm([`Заменить сохранённые часы значениями из проверки? Расхождений: ${conflicts.length}.`,
+            ...details, 'Отмена оставит сохранённые часы без изменений.'].join('\n'))) return;
         }
         item.reviewHistory = Array.isArray(item.reviewHistory) ? item.reviewHistory : [];
-        item.reviewHistory.push({ at: new Date().toISOString(), original: { monthEntries: draft.monthEntries || {}, entries: draft.entries || [] }, corrected: next });
+        item.reviewHistory.push({ at: new Date().toISOString(), original: { monthEntries: draft.monthEntries || {}, entries: draft.entries || [] }, corrected: next, ...(conflicts.length ? { replacedHours: conflicts } : {}) });
         draft.monthEntries = next;
         draft.months = Object.keys(next).sort();
         draft.month = draft.months[0] || '';
