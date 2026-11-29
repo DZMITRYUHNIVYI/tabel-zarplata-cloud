@@ -4,6 +4,7 @@ const path = require('path');
 const { createOwnerAuth } = require('./owner-auth');
 const { isObviousTelegramNoise } = require('./telegram-noise');
 const { expandSharedTimesheet } = require('./shared-timesheet');
+const { timesheetPhotoViews } = require('./timesheet-photo');
 const { parseRussoReaction } = require('./russo-reactions');
 const { buildBackup, inspectBackup } = require('./backup-bundle');
 
@@ -509,7 +510,7 @@ function reviewedSharedHours(sample) {
     && rows.every(row => JSON.stringify(row.hours) === JSON.stringify(rows[0].hours)));
 }
 
-async function askOpenAi(record, attachment, reviewHint = '') {
+async function askOpenAi(record, attachment, reviewHint = '', retry = false) {
   if (!OPENAI_API_KEY) throw new Error('Не задан ключ OpenAI API.');
   const signaturePrompt = record.kind === 'timesheet'
     ? '\n\nОтдельно проверь нижнюю часть документа: есть ли собственноручная подпись ответственного по объекту, бауляйтера или руководителя. Верни signaturePresent (true/false), signerName, signerRole и signatureConfidence от 0 до 1. Подпись сотрудника не считай подписью ответственного.'
@@ -524,7 +525,17 @@ async function askOpenAi(record, attachment, reviewHint = '') {
   const content = [{ type: 'input_text', text: `${aiInstructions(record)}${signaturePrompt}${sharedPrompt}${headerRule}${individualRule}${shiftRule}${reviewHint}${calendarRule}\n\nПодпись к сообщению: ${record.source?.caption || 'нет'}` }];
   if (attachment) {
     const dataUrl = `data:${attachment.mimeType};base64,${attachment.bytes.toString('base64')}`;
-    if (attachment.mimeType.startsWith('image/')) content.push({ type: 'input_image', image_url: dataUrl, detail: 'high' });
+    if (attachment.mimeType.startsWith('image/')) {
+      let views = [];
+      if (record.kind === 'timesheet') {
+        try { views = await timesheetPhotoViews(attachment.bytes, retry); }
+        catch { /* Keep the original when an image format cannot be normalized. */ }
+      }
+      if (views.length > 1) content.push({ type: 'input_text', text: 'Это варианты поворота одного и того же листа, не разные страницы. Выбери вариант, где текст расположен правильно. Читай только один вариант, не объединяй строки.' });
+      for (const image_url of views.length ? views.map(bytes => 'data:image/jpeg;base64,' + bytes.toString('base64')) : [dataUrl]) {
+        content.push({ type: 'input_image', image_url, detail: 'high' });
+      }
+    }
     else content.push({ type: 'input_file', filename: record.source?.fileName || 'telegram-file', file_data: dataUrl });
   }
   const controller = new AbortController();
@@ -938,7 +949,7 @@ async function processTelegramIncoming(recordId, manual = false) {
         : '';
       if ((hint || checkOriginal) && !isReadyDraft({ ...latestRecord, ai: firstDraft })) {
         try {
-          const retry = await askOpenAi(latestRecord, attachment, hint + checkOriginal);
+          const retry = await askOpenAi(latestRecord, attachment, hint + checkOriginal, true);
           const secondDraft = buildAiDraft(latest, latestRecord, retry);
           const count = draft => Object.values(draft.monthEntries || {}).flat().length;
           const secondReady = isReadyDraft({ ...latestRecord, ai: secondDraft });

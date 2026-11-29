@@ -1,5 +1,8 @@
 FROM node:22-alpine
 WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
+COPY timesheet-photo.js ./
 COPY package.json tabel-server.js telegram-noise.js shared-timesheet.js russo-reactions.js owner-auth.js owner-login.html backup-bundle.js tabel-zarplata-app.html ./
 COPY data ./data
 ENV PORT=8765

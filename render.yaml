@@ -3,7 +3,7 @@ services:
     name: tabel-zarplata-app
     env: node
     plan: starter
-    buildCommand: ""
+    buildCommand: npm ci --omit=dev
     startCommand: "node tabel-server.js"
     healthCheckPath: "/api/health"
     envVars:
