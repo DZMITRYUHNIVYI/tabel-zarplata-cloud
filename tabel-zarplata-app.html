@@ -2791,7 +2791,7 @@
         const rowIndex = sheet.entries.indexOf(entry);
         const hoursCells = visibleIndexes.map(index => {
           const value = num(entry.hours[index]);
-          return `<td class="num ${isWeekendDay(month, index) ? 'weekend-cell' : ''}"><input class="hours-input ${value > 0 ? 'filled-cell' : ''}" type="number" min="0" step="0.25" value="${value}" data-sheet-id="${sheet.id}" data-person-id="${entry.personId}" data-row="${rowIndex}" data-col="${index}" oninput="updateHour('${sheet.id}','${entry.personId}',${index},this)"></td>`;
+          return `<td class="num ${isWeekendDay(month, index) ? 'weekend-cell' : ''}"><input ${hourField(value, rowIndex, index)} data-sheet-id="${sheet.id}" data-person-id="${entry.personId}" oninput="updateHour('${sheet.id}','${entry.personId}',${index},this)"></td>`;
         }).join('');
         const rowHours = entry.hours.reduce((sum, h) => sum + num(h), 0);
         const payroll = rowHours * num(person?.rate);
@@ -3183,10 +3183,10 @@
         if (!person && !allowUnassigned) { alert('Выберите сотрудника в каждой строке.'); return false; }
         if (person) entry.personName = person.name;
         const inputs = [...row.querySelectorAll('[data-review-day]')];
-        if (inputs.some(input => input.value !== '' && (!Number.isFinite(Number(input.value)) || Number(input.value) < 0 || Number(input.value) > 24))) {
+        if (inputs.some(input => parseHourCell(input.value) === null)) {
           alert('Проверьте часы: в каждой ячейке допустимо от 0 до 24.'); return false;
         }
-        entry.hours = inputs.map(input => Number(input.value) || 0);
+        entry.hours = inputs.map(input => parseHourCell(input.value));
       }
       for (const [month, entries] of Object.entries(reviewMonthEntries)) {
         const personIds = entries.map(entry => entry.personId).filter(Boolean);
@@ -3227,7 +3227,7 @@
         const count = monthDayCount(month);
         const rows = reviewMonthEntries[month].map((entry, index) => {
           const choices = peopleAlphabetically().map(person => `<option value="${escapeHtml(person.id)}" ${person.id === entry.personId ? 'selected' : ''}>${escapeHtml(person.name)}</option>`).join('');
-          const cells = Array.from({ length: count }, (_, day) => `<td><input data-review-day="${day}" type="number" min="0" max="24" step="0.25" value="${num(entry.hours?.[day]) || ''}" aria-label="${day + 1} число" style="width:58px;min-width:58px"></td>`).join('');
+          const cells = Array.from({ length: count }, (_, day) => `<td class="num ${isWeekendDay(month, day) ? 'weekend-cell' : ''}"><input ${hourField(entry.hours?.[day], index, day)} data-review-day="${day}" style="min-width:58px"></td>`).join('');
           return `<tr data-review-row data-month="${escapeHtml(month)}" data-row="${index}"><td><select data-review-person aria-label="Сотрудник" style="min-width:180px"><option value="">Выберите сотрудника</option>${choices}</select>${entry.sourceName ? `<small style="display:block;white-space:normal">${escapeHtml(entry.sourceName)}</small>` : ''}</td>${cells}<td><button type="button" onclick="removeReviewPerson('${escapeHtml(month)}',${index})">Убрать</button></td></tr>`;
         }).join('');
         return `<h3>${escapeHtml(monthDisplay(month))}</h3><div class="table-wrap"><table><thead><tr><th>Сотрудник</th>${Array.from({ length: count }, (_, i) => `<th>${i + 1}</th>`).join('')}<th></th></tr></thead><tbody>${rows || `<tr><td colspan="${count + 2}">Сотрудники не добавлены</td></tr>`}</tbody></table></div><div class="toolbar" style="justify-content:flex-start;margin:8px 0 16px"><select id="review-add-${escapeHtml(month)}" aria-label="Добавить сотрудника" style="max-width:300px"><option value="">Выберите сотрудника</option>${options}</select><button type="button" onclick="addReviewPerson('${escapeHtml(month)}')">Добавить сотрудника</button></div>`;
@@ -3998,8 +3998,10 @@
       const entry = getSheet(sheetId)?.entries.find(item => item.personId === personId);
       if (!entry) return;
       const rawValue = typeof value === 'object' ? value.value : value;
-      entry.hours[dayIndex] = num(rawValue);
-      if (typeof value === 'object') value.classList.toggle('filled-cell', num(rawValue) > 0);
+      const hours = parseHourCell(rawValue);
+      if (typeof value === 'object') markHourField(value, hours);
+      if (hours === null) return;
+      entry.hours[dayIndex] = hours;
       if (byId('timesheetSaveStatus')) byId('timesheetSaveStatus').textContent = 'Есть несохранённые изменения...';
       saveState();
       refreshHourTotals(sheetId, entry.personId);
@@ -4008,6 +4010,8 @@
     async function saveTimesheet() {
       const sheet = getSheet(activeSheetId);
       if (!sheet) return alert('Сначала выберите или создайте табель.');
+      const invalid = byId('hoursTable').querySelector('input.hours-input:invalid');
+      if (invalid) { invalid.reportValidity(); return; }
       saveLocalState();
       if (isCloudMode) cloudReady = true;
       const saved = isCloudMode ? await saveCloudState() : true;
@@ -4223,11 +4227,28 @@
       }
     }
     function parseHoursClipboard(text) {
-      return String(text || '').trim().split(/\r?\n/).filter(Boolean).map(row => row.split('\t'));
+      const value = String(text || '').replace(/(?:\r?\n)+$/, '');
+      return value ? value.split(/\r?\n/).map(row => row.split('\t')) : [];
+    }
+    function parseHourCell(value) {
+      const text = String(value ?? '').trim().replace(',', '.');
+      if (!text) return 0;
+      if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(text)) return null;
+      const hours = Number(text);
+      return hours <= 24 ? hours : null;
+    }
+    function hourField(value, row, col) {
+      const hours = parseHourCell(value) || 0;
+      return `class="hours-input ${hours ? 'filled-cell' : ''}" type="text" inputmode="decimal" value="${hours || ''}" data-row="${row}" data-col="${col}" aria-label="${col + 1} число"`;
+    }
+    function markHourField(input, hours = parseHourCell(input.value)) {
+      input.classList.toggle('filled-cell', hours > 0);
+      input.setCustomValidity(hours === null ? 'Введите число от 0 до 24.' : '');
     }
     function pasteHoursGrid(grid) {
       const active = activeHourInput();
       if (!active || !grid?.length) return;
+      if (grid.some(line => line.some(value => parseHourCell(value) === null))) return alert('Вставка отменена: часы должны быть числом от 0 до 24.');
       const sheet = getSheet(active.dataset.sheetId || activeSheetId);
       if (!sheet) return;
       const startRow = num(active.dataset.row);
@@ -4240,10 +4261,10 @@
           const input = document.querySelector(`#hoursTable input.hours-input[data-row="${row}"][data-col="${col}"]`);
           const entry = sheet.entries[row];
           if (!input || !entry) return;
-          const cleaned = String(value).replace(',', '.').trim();
-          input.value = cleaned;
-          entry.hours[col] = num(cleaned);
-          input.classList.toggle('filled-cell', num(cleaned) > 0);
+          const hours = parseHourCell(value);
+          input.value = hours || '';
+          entry.hours[col] = hours;
+          markHourField(input, hours);
           touchedPeople.add(entry.personId);
         });
       });
@@ -4255,22 +4276,11 @@
       hourSelection = { anchor: { row: startRow, col: startCol }, focus: { row: endRow, col: endCol } };
       paintHourSelection();
     }
-    async function handleHoursCopyPaste(event) {
-      if (!event.target?.classList?.contains('hours-input')) return;
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c') {
-        await copyHoursSelection(event);
-      }
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'v') {
-        event.preventDefault();
-        const text = event.clipboardData?.getData('text/plain');
-        const grid = text ? parseHoursClipboard(text) : copiedHoursGrid;
-        pasteHoursGrid(grid);
-      }
-    }
     function handleHourKey(event) {
       if (!event.target?.classList?.contains('hours-input')) return;
       if ((event.ctrlKey || event.metaKey) && ['c', 'v'].includes(event.key.toLowerCase())) return;
-      if (event.key === 'Delete' || (event.key === 'Backspace' && selectedHoursGrid().flat().length > 1)) {
+      const review = event.target.hasAttribute('data-review-day');
+      if (!review && (event.key === 'Delete' || (event.key === 'Backspace' && selectedHoursGrid().flat().length > 1))) {
         event.preventDefault();
         clearHoursSelection();
         return;
@@ -4288,11 +4298,12 @@
       const input = event.target;
       const row = num(input.dataset.row) + moves[event.key][0];
       const col = num(input.dataset.col) + moves[event.key][1];
-      const next = document.querySelector(`#hoursTable input.hours-input[data-row="${row}"][data-col="${col}"]`);
+      const table = input.closest('table');
+      const next = table?.querySelector(`input.hours-input[data-row="${row}"][data-col="${col}"]`);
       if (!next) return;
       next.focus();
       next.select();
-      selectHourCell(next, event.shiftKey ? { shiftKey: true } : {});
+      if (!review) selectHourCell(next, event.shiftKey ? { shiftKey: true } : {});
       next.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
     function deleteSheet() {
@@ -4677,12 +4688,36 @@ ${worksheets}
     byId('deleteSheetBtn').addEventListener('click', deleteSheet);
     byId('copyPrevWeekBtn').addEventListener('click', copyPrevWeek);
     byId('hoursTable').addEventListener('keydown', handleHourKey, true);
-    byId('hoursTable').addEventListener('keydown', handleHoursCopyPaste);
     byId('hoursTable').addEventListener('copy', copyHoursSelection);
     byId('hoursTable').addEventListener('paste', event => {
       if (!event.target?.classList?.contains('hours-input')) return;
       event.preventDefault();
-      pasteHoursGrid(parseHoursClipboard(event.clipboardData?.getData('text/plain')) || copiedHoursGrid);
+      pasteHoursGrid(parseHoursClipboard(event.clipboardData?.getData('text/plain')));
+    });
+    document.addEventListener('keydown', event => {
+      if (event.target.matches?.('[data-review-day]')) handleHourKey(event);
+    });
+    document.addEventListener('input', event => {
+      if (event.target.matches?.('[data-review-day]')) markHourField(event.target);
+    });
+    document.addEventListener('change', event => {
+      if (event.target.matches?.('input.hours-input')) event.target.reportValidity();
+    });
+    document.addEventListener('paste', event => {
+      const input = event.target;
+      if (!input.matches?.('[data-review-day]')) return;
+      event.preventDefault();
+      const grid = parseHoursClipboard(event.clipboardData?.getData('text/plain'));
+      if (grid.some(line => line.some(value => parseHourCell(value) === null))) return alert('Вставка отменена: часы должны быть числом от 0 до 24.');
+      const table = input.closest('table');
+      grid.forEach((line, y) => line.forEach((value, x) => {
+        const row = Number(input.dataset.row) + y;
+        const col = Number(input.dataset.col) + x;
+        const cell = table.querySelector(`[data-review-day][data-row="${row}"][data-col="${col}"]`);
+        if (!cell) return;
+        cell.value = parseHourCell(value) || '';
+        markHourField(cell);
+      }));
     });
     byId('hoursTable').addEventListener('click', event => {
       if (event.target?.classList?.contains('hours-input')) selectHourCell(event.target, event);
