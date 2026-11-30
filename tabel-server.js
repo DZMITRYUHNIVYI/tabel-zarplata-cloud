@@ -707,6 +707,7 @@ function buildAiDraft(state, record, analysis) {
     }
     if (expanded.warning) draft.warnings.push(expanded.warning);
     draft.sharedSchedule = analysis.layout === 'shared_schedule';
+    const attendanceRates = [];
     for (const row of expanded.rows) {
       const match = matchPerson(state.people || [], row?.personName);
       if (!match) {
@@ -755,12 +756,21 @@ function buildAiDraft(state, record, analysis) {
       }
       if (missingShiftDates.length) {
         draft.warnings.push(`${match.person.name}: нет утверждённой нормы объекта. Отметки без часов: ${missingShiftDates.join(', ')}.`);
+        if (!checked.days.length && missingShiftDates.length === row.attendanceDays.length && statedTotal > 0) {
+          attendanceRates.push({ personId: match.person.id, rate: statedTotal / missingShiftDates.length });
+        }
       }
       const extractedTotal = [...rowMonths.values()].flat().reduce((total, value) => total + value, 0);
       if (!missingShiftDates.length && statedTotal > 0 && Math.abs(statedTotal - extractedTotal) > 0.1) {
         draft.warnings.push(`${match.person.name}: распознано ${Number(extractedTotal.toFixed(2))} ч по дням, в итоге указано ${statedTotal} ч.`);
       }
       rowMonths.forEach((hours, month) => addEntry(month, match.person, hours, missingShiftDates.some(date => date.startsWith(month))));
+    }
+    const proposedRate = attendanceRates[0]?.rate;
+    if (analysis.dateUncertain !== true && attendanceRates.length >= 2 && attendanceRates.length === expanded.rows.length &&
+      new Set(attendanceRates.map(row => row.personId)).size === attendanceRates.length &&
+      proposedRate > 0 && proposedRate <= 24 && attendanceRates.every(row => row.rate === proposedRate)) {
+      draft.warnings.unshift(`Возможная норма этого листа: ${Number(proposedRate.toFixed(2))} ч за отметку. Сходится с личными итогами всех ${attendanceRates.length} сотрудников при одинаковой длительности смен. Сверьте с оригиналом.`);
     }
     draft.monthEntries = Object.fromEntries([...entriesByMonth.entries()].map(([month, entries]) => [month, [...entries.values()]]));
     draft.months = Object.keys(draft.monthEntries).sort();
