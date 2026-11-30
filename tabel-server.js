@@ -2,7 +2,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { createOwnerAuth } = require('./owner-auth');
-const { createHash } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { shouldKeepTelegramMessage } = require('./telegram-noise');
 const { expandSharedTimesheet } = require('./shared-timesheet');
 const { timesheetPhotoViews } = require('./timesheet-photo');
@@ -954,7 +954,7 @@ async function processTelegramIncoming(recordId, manual = false) {
     if (!record) throw new Error('Сообщение не найдено.');
     if (!manual && !canQueueIncoming(record)) return { ignored: true };
     if (!manual && Date.parse(record.retryAt) > Date.now()) { scheduleIncomingRetry(record); return { queued: true }; }
-    if (manual && (record.autoApplied || !['received', 'failed', 'needs_review'].includes(record.status))) {
+    if (manual && (record.autoApplied || !['received', 'failed', 'needs_review', 'history_imported'].includes(record.status))) {
       return { ok: false, error: 'Эту запись нельзя обработать повторно.' };
     }
     if (record.kind === 'unconfigured') throw new Error('Сначала назначьте этому чату тип.');
@@ -965,7 +965,7 @@ async function processTelegramIncoming(recordId, manual = false) {
     record.processingStartedAt = new Date().toISOString();
     delete record.error;
     writeSystemState(current);
-    const reviewOnly = record.reviewOnly === true;
+    const reviewOnly = record.historyImport === true || record.reviewOnly === true;
     const localName = record.source?.localFile;
     const localPath = localName && localName === path.basename(localName) && !/[\\/]/.test(localName) && !['.', '..'].includes(localName)
       ? path.join(TELEGRAM_FILES_DIR, localName) : '';
@@ -1178,6 +1178,8 @@ function appendTelegramIncoming(update) {
   current.telegram.inbox = Array.isArray(current.telegram.inbox) ? current.telegram.inbox : [];
   const updateId = String(update.update_id || `${message.chat.id}-${message.message_id}`);
   if (current.telegram.inbox.some(item => String(item.source?.updateId) === updateId)) return { duplicate: true };
+  if (current.telegram.inbox.some(item => item.historyImport && String(item.source?.chatId) === String(message.chat.id)
+    && String(item.source?.messageId) === String(message.message_id))) return { duplicate: true };
   const attachment = telegramAttachment(message);
   const caption = String(message.caption || message.text || '').trim();
   if (!attachment && !caption) return { ignored: true };
@@ -1311,6 +1313,39 @@ const server = http.createServer(async (req, res) => {
         console.error('Backup failed:', error.message);
         return send(res, 500, 'Backup could not be created');
       }
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/telegram/history-original') {
+      if (!REQUIRE_OWNER_AUTH || !ownerAuth.configured) return send(res, 403, 'Protected owner access is required');
+      const input = JSON.parse(await readBody(req, Math.ceil(TELEGRAM_FILE_LIMIT / 3) * 4 + 4096));
+      const chatId = String(input?.chatId || '');
+      const messageId = Number(input?.messageId);
+      if (!/^[-]?\d+$/.test(chatId) || !Number.isSafeInteger(messageId) || messageId < 1 ||
+          typeof input.base64 !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(input.base64)) return send(res, 400, 'Некорректные данные импорта.');
+      const bytes = Buffer.from(input.base64, 'base64');
+      if (bytes.length > TELEGRAM_FILE_LIMIT) return send(res, 413, 'Файл больше 20 МБ.');
+      const format = bytes.subarray(0, 5).toString() === '%PDF-' ? ['.pdf', 'application/pdf']
+        : bytes.subarray(0, 3).toString('hex') === 'ffd8ff' ? ['.jpg', 'image/jpeg']
+        : bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' ? ['.png', 'image/png'] : null;
+      if (!format) return send(res, 415, 'Поддерживаются только PDF, JPEG и PNG.');
+      const current = readState().state;
+      const chat = current?.telegram?.chats?.find(item => item.purpose === 'timesheet' && String(item.chatId) === chatId);
+      if (!chat) return send(res, 400, 'Группа табелей не настроена.');
+      const inbox = current.telegram.inbox ||= [];
+      const sha256 = createHash('sha256').update(bytes).digest('hex');
+      if (inbox.some(item => (String(item.source?.chatId) === chatId && String(item.source?.messageId) === String(messageId) && !item.reaction) ||
+          (item.kind === 'timesheet' && item.status !== 'failed' && item.source?.sha256 === sha256))) {
+        return send(res, 200, JSON.stringify({ duplicate: true }), 'application/json; charset=utf-8');
+      }
+      const id = 'history-' + randomUUID();
+      const localFile = id + format[0];
+      fs.mkdirSync(TELEGRAM_FILES_DIR, { recursive: true });
+      fs.writeFileSync(path.join(TELEGRAM_FILES_DIR, localFile), bytes, { flag: 'wx' });
+      inbox.unshift({ id, kind: 'timesheet', status: 'history_imported', historyImport: true, receivedAt: new Date().toISOString(), ai: {},
+        source: { chatId, chatTitle: chat.title || 'ТАБЕЛИ', messageId, localFile, sha256, mimeType: format[1], size: bytes.length,
+          fileName: String(input.fileName || localFile).split(/[\\/]/).at(-1).slice(0, 200), originalDate: String(input.date || '').slice(0, 40) } });
+      writeSystemState(current);
+      return send(res, 201, JSON.stringify({ ok: true }), 'application/json; charset=utf-8');
     }
 
     if (req.method === 'GET' && (url.pathname === '/health' || url.pathname === '/api/health')) {

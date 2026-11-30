@@ -1783,6 +1783,8 @@
             <div class="panel-body">
               <label for="telegramHistoryFile">Экспорт Telegram Desktop (result.json)</label>
               <input id="telegramHistoryFile" type="file" accept=".json,application/json">
+              <button type="button" id="telegramHistoryImportBtn">Импортировать недостающие оригиналы</button>
+              <input id="telegramHistoryFolder" type="file" webkitdirectory multiple hidden>
               <div id="telegramHistoryResult" aria-live="polite" style="margin-top:10px"></div>
             </div>
           </details>
@@ -1794,6 +1796,7 @@
               <option value="failed">Ошибки обработки</option>
               <option value="received">Получено</option>
               <option value="processing">Обрабатывается</option>
+              <option value="history_imported">Импортировано из истории</option>
               <option value="retry">Ожидает повтора</option>
               <option value="ready">Готово к внесению</option>
               <option value="applied">Внесено</option>
@@ -3064,7 +3067,7 @@
       return ({ timesheet: 'Табель', salary_advance: 'Личный аванс', company_funds: 'Рабочие деньги и чеки', company_advance: 'Выдача рабочих денег', advance: 'Аванс', receipt: 'Чек по рабочим деньгам', compensation: 'Компенсация', russo: 'Руссо: выплаты', approval: 'Подтверждения', mandate: 'Мандаты', unconfigured: 'Чат не назначен' })[kind] || 'Не определено';
     }
     function incomingStatusText(status) {
-      return ({ received: 'Получено', processing: 'ИИ обрабатывает', ready: 'Готово к проверке', needs_review: 'Нужна проверка', applied: 'Внесено', duplicate: 'Дубль', rejected: 'Исключено', failed: 'Ошибка обработки' })[status] || 'Ожидает';
+      return ({ received: 'Получено', history_imported: 'Импортировано из истории', processing: 'ИИ обрабатывает', ready: 'Готово к проверке', needs_review: 'Нужна проверка', applied: 'Внесено', duplicate: 'Дубль', rejected: 'Исключено', failed: 'Ошибка обработки' })[status] || 'Ожидает';
     }
     function reconcileTelegramExport(exported, telegram) {
       if (!Array.isArray(exported?.messages) || !['private_group', 'public_group', 'private_supergroup', 'public_supergroup'].includes(exported.type)) {
@@ -3095,7 +3098,7 @@
         const attachment = String(message.file || message.photo);
         const missing = /^\(/.test(attachment);
         const path = missing ? '' : attachment;
-        rows.push({ messageId, date: String(message.date || ''), name: message.file_name || path.split(/[\\/]/).at(-1) || item?.source?.fileName || 'Вложение',
+        rows.push({ messageId, chatId: String(chat.chatId), path, date: String(message.date || ''), name: message.file_name || path.split(/[\\/]/).at(-1) || item?.source?.fileName || 'Вложение',
           fileStatus: missing ? 'Не включено' : 'Путь указан',
           status: !item ? 'Нет в программе' : item.hiddenAt ? 'Скрыто' : item.retryAt ? 'Ожидает повтора' : incomingStatusText(item.status), item });
       }
@@ -3121,6 +3124,57 @@
         input.value = '';
       }
     }
+    async function importTelegramHistoryFolder(event) {
+      const input = event.target;
+      const files = [...(input.files || [])];
+      if (!files.length) return;
+      const target = byId('telegramHistoryResult');
+      const button = byId('telegramHistoryImportBtn');
+      button.disabled = true;
+      try {
+        if (!cloudReady) throw new Error('Сначала откройте облачную программу и войдите как владелец.');
+        const byPath = new Map(files.map(file => [file.webkitRelativePath.split('/').slice(1).join('/'), file]));
+        const manifest = byPath.get('result.json');
+        if (!manifest || manifest.size > 50 * 1024 * 1024) throw new Error('Выберите папку экспорта с result.json размером до 50 МБ.');
+        const rows = reconcileTelegramExport(JSON.parse((await manifest.text()).replace(/^\uFEFF/, '')), state.telegram);
+        const missing = rows.filter(row => !row.item);
+        const candidates = missing.map(row => ({ row, file: byPath.get(row.path.replace(/\\/g, '/')) }))
+          .filter(({ file }) => file && /\.(?:pdf|png|jpe?g)$/i.test(file.name) && file.size <= 20 * 1024 * 1024);
+        if (!candidates.length) {
+          target.textContent = `Нет файлов для импорта. Отсутствуют в программе: ${missing.length}; из выбранной папки ни один не доступен в PDF, PNG или JPEG до 20 МБ.`;
+          return;
+        }
+        if (!confirm(`Загрузить оригиналы (${candidates.length}) без распознавания и начисления часов?`)) return;
+        let imported = 0;
+        let duplicates = 0;
+        const failed = [];
+        for (const { row, file } of candidates) {
+          target.textContent = `Импорт: ${imported + duplicates + failed.length} из ${candidates.length}.`;
+          try {
+            const base64 = await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result).split(',')[1]);
+              reader.onerror = () => reject(reader.error);
+              reader.readAsDataURL(file);
+            });
+            const response = await fetch(CLOUD_API.replace(/\/state$/, '/telegram/history-original'), {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ chatId: row.chatId, messageId: row.messageId, fileName: file.name, date: row.date, base64 }),
+            });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            if ((await response.json()).duplicate) duplicates++;
+            else imported++;
+          } catch { failed.push(row.messageId); }
+        }
+        target.textContent = `Загружено: ${imported}. Дубли: ${duplicates}. Нет файла или формат не поддерживается: ${missing.length - candidates.length}. Ошибки: ${failed.length}`
+          + (failed.length ? ` (ID: ${failed.join(', ')})` : '.');
+      } catch (error) {
+        target.textContent = error instanceof SyntaxError ? 'Не удалось прочитать result.json.' : error.message;
+      } finally {
+        input.value = '';
+        button.disabled = false;
+      }
+    }
     function incomingStatusClass(status) {
       if (status === 'applied') return 'paid';
       if (['ready', 'needs_review'].includes(status)) return 'sent';
@@ -3128,6 +3182,7 @@
       return 'draft';
     }
     function incomingSummary(item) {
+      if (item.status === 'history_imported') return 'Оригинал сохранён. Часы не внесены.';
       if (item.status === 'duplicate') return 'Такой файл уже внесён. ИИ не запускался.';
       const draft = item.ai || {};
       if (item.kind === 'mandate') return draft.summary || 'Документ мандата ожидает сохранения';
@@ -3169,9 +3224,9 @@
         const chatSetup = item.kind === 'unconfigured'
           ? `<div class="row-actions"><select id="telegram-chat-${item.id}"><option value="timesheet">Табели</option><option value="salary_advance">Личные авансы</option><option value="company_funds">Рабочие деньги и чеки</option><option value="compensation">Компенсации</option><option value="mandate">Мандаты</option><option value="russo">Руссо: выплаты</option><option value="approval">Подтверждения</option></select><button class="good" onclick="configureTelegramChat('${item.id}')">Назначить чат</button></div>`
           : '';
-        const canProcess = !item.retryAt && !item.autoApplied && (['received', 'failed'].includes(item.status) || (item.kind === 'timesheet' && item.status === 'needs_review')) && !['unconfigured', 'russo', 'approval'].includes(item.kind);
+        const canProcess = !item.retryAt && !item.autoApplied && (['received', 'failed', 'history_imported'].includes(item.status) || (item.kind === 'timesheet' && item.status === 'needs_review')) && !['unconfigured', 'russo', 'approval'].includes(item.kind);
         const reviewButton = item.status === 'needs_review' ? `<button data-inbox-review="${escapeHtml(item.id)}">Проверить</button>` : '';
-        const failedMandateSource = item.kind === 'mandate' && item.status === 'failed' && item.source?.localFile ? `<a class="button" target="_blank" rel="noopener" href="${CLOUD_API.replace(/\/api\/state$/, '')}/api/telegram/source/${encodeURIComponent(item.id)}">Открыть оригинал</a>` : '';
+        const failedMandateSource = ((item.kind === 'mandate' && item.status === 'failed') || item.status === 'history_imported') && item.source?.localFile ? `<a class="button" target="_blank" rel="noopener" href="${CLOUD_API.replace(/\/api\/state$/, '')}/api/telegram/source/${encodeURIComponent(item.id)}">Открыть оригинал</a>` : '';
         const regularActions = item.status === 'applied' || item.status === 'rejected'
           ? ''
           : chatSetup || `<div class="row-actions">${canProcess ? `<button onclick="processTelegramIncoming('${item.id}')">${item.status !== 'received' ? 'Повторить ИИ' : 'Распознать ИИ'}</button>` : ''}${reviewButton}${failedMandateSource}${canApply ? `<button class="good" onclick="applyTelegramIncoming('${item.id}')">Внести</button>` : ''}<button class="danger" onclick="rejectTelegramIncoming('${item.id}')">Исключить</button></div>`;
@@ -4828,6 +4883,8 @@ ${worksheets}
     byId('inboxSearch').addEventListener('input', () => renderInbox(true));
     byId('inboxStatusFilter').addEventListener('change', () => renderInbox(true));
     byId('telegramHistoryFile').addEventListener('change', auditTelegramHistory);
+    byId('telegramHistoryImportBtn').addEventListener('click', () => byId('telegramHistoryFolder').click());
+    byId('telegramHistoryFolder').addEventListener('change', importTelegramHistoryFolder);
     byId('inboxTable').addEventListener('click', event => {
       const hide = event.target.closest('[data-inbox-hide]');
       const restore = event.target.closest('[data-inbox-restore]');

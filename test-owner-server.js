@@ -10,7 +10,7 @@ const { spawn } = require('node:child_process');
 
 test('owner gate protects data, writes, files and leaves webhook protected separately', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tabel-owner-test-'));
-  fs.writeFileSync(path.join(tmp, 'tabel-state.json'), JSON.stringify({ people: [], projects: [], timesheets: [], invoices: [], telegram: { chats: [], inbox: [] } }));
+  fs.writeFileSync(path.join(tmp, 'tabel-state.json'), JSON.stringify({ people: [], projects: [], timesheets: [], invoices: [], telegram: { chats: [{ chatId: '-100123', purpose: 'timesheet' }], inbox: [] } }));
   const probe = net.createServer();
   await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve));
   const port = probe.address().port;
@@ -39,6 +39,24 @@ test('owner gate protects data, writes, files and leaves webhook protected separ
     const backup = await fetch(`${base}/api/backup`, { headers: { cookie } });
     assert.equal(backup.status, 200);
     assert.equal((await backup.json()).format, 'tabel-backup-v1');
+    const original = Buffer.from('%PDF-test-history');
+    const upload = (headers, changes = {}) => fetch(`${base}/api/telegram/history-original`, {
+      method: 'POST', headers: { origin: base, 'content-type': 'application/json', ...headers },
+      body: JSON.stringify({ chatId: '-100123', messageId: 12, fileName: 'test.pdf', base64: original.toString('base64'), ...changes }),
+    });
+    assert.equal((await upload({})).status, 401);
+    assert.equal((await upload({ cookie }, { chatId: '-100999' })).status, 400);
+    assert.equal((await upload({ cookie }, { base64: Buffer.from('<html>').toString('base64') })).status, 415);
+    assert.equal((await upload({ cookie })).status, 201);
+    assert.equal((await (await upload({ cookie })).json()).duplicate, true);
+    assert.equal((await (await upload({ cookie }, { messageId: 13 })).json()).duplicate, true);
+    const { state } = await (await fetch(`${base}/api/state`, { headers: { cookie } })).json();
+    assert.deepEqual(state.timesheets, []);
+    assert.equal(state.telegram.inbox.length, 1);
+    const [record] = state.telegram.inbox;
+    assert.equal(record.status, 'history_imported');
+    const preserved = await fetch(`${base}/api/telegram/source/${record.id}`, { headers: { cookie } });
+    assert.deepEqual(Buffer.from(await preserved.arrayBuffer()), original);
     assert.equal((await fetch(`${base}/api/state`, { method: 'POST', headers: { cookie, origin: 'https://elsewhere.invalid', 'content-type': 'application/json' }, body: '{}' })).status, 403);
     assert.equal((await fetch(`${base}/api/logout`, { method: 'POST', headers: { cookie, origin: base } })).status, 200);
     assert.equal((await fetch(`${base}/api/state`, { headers: { cookie } })).status, 401);
