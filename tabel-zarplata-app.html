@@ -2385,13 +2385,12 @@
       return records.sort((a, b) => b.date.localeCompare(a.date))[0]?.project || '';
     }
     function renderProjects() {
-      byId('projectsTable').innerHTML = table(['Объект', 'Статус', 'Тариф', 'Норма смены, ч', 'Доход', 'Прибыль', 'Долг', ''], state.projects.map(project => {
+      byId('projectsTable').innerHTML = table(['Объект', 'Статус', 'Тариф', 'Доход', 'Прибыль', 'Долг', ''], state.projects.map(project => {
         const stats = projectStats(project.id);
         return [
           `${entityButton('project', project.id, project.name)}<div class="small muted">${escapeHtml(project.client || '')}</div>`,
           project.completed ? '<span class="status paid">Завершён</span>' : '<span class="status sent">Активен</span>',
           `<div style="display:flex;gap:5px;align-items:center"><input class="inline-input" style="width:78px" type="number" min="0" step="0.01" data-project-rate="${project.id}" value="${num(project.billRate)}"><span>${escapeHtml(project.currency || '€')}</span></div>`,
-          `<input class="inline-input" style="width:106px" inputmode="decimal" data-attendance-project="${escapeHtml(project.id)}" aria-label="Норма смены: ${escapeHtml(project.name)}" value="${num(project.attendanceHours) || ''}" placeholder="Не задана">`,
           money(stats.revenue, project.currency),
           `<span class="${stats.profit >= 0 ? 'positive' : 'negative'}">${money(stats.profit, project.currency)}</span>`,
           money(stats.unpaid, project.currency),
@@ -4843,20 +4842,6 @@ ${worksheets}
     byId('projectsTable').addEventListener('change', event => {
       const input = event.target.closest('input[data-project-rate]');
       if (input) saveProjectRate(input.dataset.projectRate);
-      const attendance = event.target.closest('input[data-attendance-project]');
-      if (!attendance) return;
-      const project = getProject(attendance.dataset.attendanceProject);
-      if (!project) return;
-      const text = attendance.value.trim();
-      const hours = parseHourCell(text);
-      if (text && !(hours > 0)) {
-        attendance.value = project.attendanceHours || '';
-        alert('Укажите норму больше 0 и не больше 24 часов или оставьте поле пустым.');
-        return;
-      }
-      if (text) project.attendanceHours = hours;
-      else delete project.attendanceHours;
-      saveState();
     });
     byId('addInvoiceBtn').addEventListener('click', addInvoice);
     byId('addMandateBtn').addEventListener('click', addMandate);
