@@ -1389,6 +1389,12 @@ const server = http.createServer(async (req, res) => {
       const fileName = path.basename(record?.source?.localFile || '');
       const filePath = fileName ? path.join(TELEGRAM_FILES_DIR, fileName) : '';
       if (!record || !fileName || !filePath.startsWith(`${TELEGRAM_FILES_DIR}${path.sep}`) || !fs.existsSync(filePath)) return send(res, 404, 'Источник не найден');
+      if (url.searchParams.get('preview') === 'pdf') {
+        const bytes = fs.readFileSync(filePath);
+        if (bytes.subarray(0, 5).toString() !== '%PDF-') return send(res, 415, 'Предпросмотр недоступен: файл не является PDF.');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        return send(res, 200, bytes, 'application/pdf');
+      }
       return serveFile(res, filePath, record.source?.mimeType || 'application/octet-stream');
     }
 

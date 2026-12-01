@@ -57,6 +57,11 @@ test('owner gate protects data, writes, files and leaves webhook protected separ
     assert.equal(record.status, 'history_imported');
     const preserved = await fetch(`${base}/api/telegram/source/${record.id}`, { headers: { cookie } });
     assert.deepEqual(Buffer.from(await preserved.arrayBuffer()), original);
+    const previewUrl = `${base}/api/telegram/source/${record.id}?preview=pdf`;
+    assert.equal((await fetch(previewUrl)).status, 401);
+    const preview = await fetch(previewUrl, { headers: { cookie } });
+    assert.equal(preview.headers.get('content-type'), 'application/pdf');
+    assert.deepEqual(Buffer.from(await preview.arrayBuffer()), original);
     assert.equal((await fetch(`${base}/api/state`, { method: 'POST', headers: { cookie, origin: 'https://elsewhere.invalid', 'content-type': 'application/json' }, body: '{}' })).status, 403);
     assert.equal((await fetch(`${base}/api/logout`, { method: 'POST', headers: { cookie, origin: base } })).status, 200);
     assert.equal((await fetch(`${base}/api/state`, { headers: { cookie } })).status, 401);

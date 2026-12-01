@@ -1474,6 +1474,18 @@
       #inboxTable button, #inboxTable .button { min-height: 40px; white-space: normal; }
       #inboxTable .row-actions { justify-content: flex-start; }
     }
+    .review-comparison { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 14px; align-items: start; }
+    .review-comparison:has(.review-source[hidden]) { grid-template-columns: minmax(0, 1fr); }
+    .review-source { position: sticky; top: 12px; min-width: 0; }
+    .review-source-viewport { height: min(74vh, 850px); overflow: auto; background: #e8eeed; border: 1px solid var(--line); }
+    .review-source-viewport img { display: block; width: 100%; max-width: none; }
+    .review-source-viewport iframe { display: block; width: 100%; height: 100%; border: 0; }
+    .review-fields { min-width: 0; }
+    @media (max-width: 850px) {
+      .review-comparison { grid-template-columns: minmax(0, 1fr); }
+      .review-source { position: static; }
+      .review-source-viewport { height: 45vh; }
+    }
   </style>
 </head>
 <body>
@@ -3268,8 +3280,13 @@
       const projects = projectsAlphabetically();
       const personOptions = '<option value="">Не определён</option>' + people.map(person => `<option value="${person.id}" ${person.id === draft.personId ? 'selected' : ''}>${escapeHtml(person.name)}</option>`).join('');
       const projectOptions = '<option value="">Не указан</option>' + projects.map(project => `<option value="${project.id}" ${project.id === draft.projectId ? 'selected' : ''}>${escapeHtml(project.name)}</option>`).join('');
-      const sourceLink = item.source?.localFile ? `<a class="button" target="_blank" rel="noopener" href="${CLOUD_API.replace(/\/api\/state$/, '')}/api/telegram/source/${encodeURIComponent(item.id)}">Открыть источник</a>` : '';
       const isTimesheet = item.kind === 'timesheet';
+      const sourceUrl = item.source?.localFile ? `${CLOUD_API.replace(/\/api\/state$/, '')}/api/telegram/source/${encodeURIComponent(item.id)}` : '';
+      const imageSource = /^image\/(?:jpeg|png|webp|gif|bmp)$/i.test(item.source?.mimeType || '') || /\.(?:jpe?g|png|webp|gif|bmp)$/i.test(item.source?.localFile || '');
+      const pdfSource = item.source?.mimeType === 'application/pdf' || /\.pdf$/i.test(item.source?.localFile || '');
+      const inlineSource = isTimesheet && sourceUrl && (imageSource || pdfSource);
+      const externalSource = sourceUrl ? `<a class="button" target="_blank" rel="noopener" href="${sourceUrl}">Открыть отдельно</a>` : '';
+      const sourceLink = inlineSource ? '<button type="button" data-toggle-review-source aria-controls="reviewSource" aria-expanded="true">Скрыть источник</button>' : externalSource;
       const timesheetMonths = Object.keys(draft.monthEntries || {}).filter(Boolean).sort();
       const timesheetPeriod = timesheetMonths.length > 1
         ? `<div><label>Периоды внесения</label><div class="field-static">${timesheetMonths.map(month => escapeHtml(month)).join(', ')}</div></div>`
@@ -3282,6 +3299,17 @@
         ? `${signatureStatus}${Array.isArray(draft.warnings) && draft.warnings.length ? `<ul class="hint">${draft.warnings.map(warning => `<li>${escapeHtml(warning)}</li>`).join('')}</ul>` : ''}${draft.employeeTotals?.length ? `<p>Итоги из шапки: ${draft.employeeTotals.map(row => `${escapeHtml(row.personName)}: ${escapeHtml(row.hours)} ч`).join(' · ')}</p>` : ''}${draft.excludedPeople?.length ? `<p class="hint">Не сопоставлены: ${draft.excludedPeople.map(escapeHtml).join(', ')}</p>` : ''}${draft.personSuggestions?.some(row => row.candidates.length) ? `<ul>${draft.personSuggestions.filter(row => row.candidates.length).map(row => `<li>${escapeHtml(row.name)}: ${row.candidates.map(escapeHtml).join(', ')}</li>`).join('')}</ul>` : ''}<div id="reviewHoursEditor"></div>`
         : '';
       target.innerHTML = `<div class="panel"><div class="panel-head"><h3>Проверка: ${escapeHtml(item.source?.chatTitle || 'Telegram')}</h3><div class="toolbar">${sourceLink}<button onclick="closeTelegramReview()">Закрыть</button></div></div><div class="panel-body"><div class="grid ${isTimesheet ? 'two' : 'three'}">${isTimesheet ? '' : `<div><label>Сотрудник</label><select id="telegramReviewPerson">${personOptions}</select></div>`}<div><label>Объект</label><select id="telegramReviewProject">${projectOptions}</select></div>${isTimesheet ? timesheetPeriod : `<div><label>Дата</label><input id="telegramReviewDate" type="date" value="${escapeHtml(draft.date || today())}"></div>${companyType}<div><label>Сумма</label><input id="telegramReviewAmount" type="number" min="0" step="0.01" value="${num(draft.amount)}"></div><div><label>Категория</label><input id="telegramReviewCategory" value="${escapeHtml(draft.category || 'Другое')}"></div>`}</div><div style="height:12px"></div><label>Комментарий</label><textarea id="telegramReviewNotes" rows="2">${escapeHtml(draft.notes || draft.summary || '')}</textarea>${timesheetDetails}<div class="toolbar" style="margin-top:12px"><button class="good" onclick="saveTelegramReview('${item.id}')">${isTimesheet ? 'Подтвердить и внести в табель' : 'Подтвердить данные'}</button></div></div></div>`;
+      if (inlineSource) {
+        const body = target.querySelector('.panel-body');
+        const fields = document.createElement('div');
+        fields.className = 'review-fields';
+        fields.append(...body.childNodes);
+        body.classList.add('review-comparison');
+        body.innerHTML = `<aside class="review-source" id="reviewSource"><div class="toolbar" style="justify-content:flex-start;margin-bottom:8px">${imageSource ? '<button type="button" data-review-zoom aria-pressed="false">Увеличить</button>' : ''}${externalSource}</div><div class="review-source-viewport">${imageSource
+          ? `<img src="${sourceUrl}" alt="Оригинал табеля" id="reviewSourceImage">`
+          : `<iframe src="${sourceUrl}?preview=pdf" title="Оригинал табеля PDF"></iframe>`}</div></aside>`;
+        body.append(fields);
+      }
       if (isTimesheet) renderReviewHours();
     }
     function openTelegramReview(id) {
@@ -4877,6 +4905,20 @@ ${worksheets}
       if (restore) setInboxHidden(restore.dataset.inboxRestore, false);
     });
     byId('inboxReviewPanel').addEventListener('click', event => {
+      const toggle = event.target.closest('[data-toggle-review-source]');
+      if (toggle) {
+        const source = byId('reviewSource');
+        source.hidden = !source.hidden;
+        toggle.setAttribute('aria-expanded', String(!source.hidden));
+        toggle.textContent = source.hidden ? 'Показать источник' : 'Скрыть источник';
+      }
+      const zoom = event.target.closest('[data-review-zoom]');
+      if (zoom) {
+        const enlarged = zoom.getAttribute('aria-pressed') !== 'true';
+        byId('reviewSourceImage').style.width = enlarged ? '180%' : '100%';
+        zoom.setAttribute('aria-pressed', String(enlarged));
+        zoom.textContent = enlarged ? 'Уместить' : 'Увеличить';
+      }
       const button = event.target.closest('[data-confirm-mandate]');
       if (button) saveMandateReview(button.dataset.confirmMandate);
     });
