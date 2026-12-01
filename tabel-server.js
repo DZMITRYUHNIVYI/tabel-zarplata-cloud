@@ -339,7 +339,7 @@ function rankPeople(people, name) {
   if (!needle) return [];
   const variants = value => {
     const words = compactName(value).split(' ');
-    const canonical = words.map(word => ({ ANDREY: 'ANDREI', DZIANIS: 'DENIS' })[word] || word);
+    const canonical = words.map(word => ({ ANDREY: 'ANDREI', DZIANIS: 'DENIS', ALIAKSEY: 'ALIAKSEI', ALEXEY: 'ALIAKSEI', ALEKSEY: 'ALIAKSEI', ALEKSEI: 'ALIAKSEI', ALEKSANDR: 'ALIAKSANDR', ALEXANDER: 'ALIAKSANDR' })[word] || word);
     // Keep a surname with a patronymic-like suffix.
     const withoutPatronymic = canonical.length === 3
       ? canonical.filter((word, index) => !(index > 0 && /(?:OVICH|EVICH|OVYCH|EVYCH|ОВИЧ|ЕВИЧ|ОВНА|ЕВНА)$/.test(word)
@@ -563,6 +563,7 @@ async function askOpenAi(record, attachment, reviewHint = '', retry = false) {
   const shiftRule = record.kind === 'timesheet' ? '\nДля табеля со сменами считай дату каждой строки из колонки Datum, а не из названия файла. Если цифра месяца неясна или соседние даты противоречат друг другу, верни dateUncertain: true. Для каждой строки с началом и концом добавь к dailyHours startTime и endTime в HH:MM, breakMinutes в минутах (0 только если колонка явно пуста, null если неразборчиво). Hours бери из колонки чистых часов, а totalHours из общего итога; не подгоняй их. Не считай время начала или конца количеством часов.' : '';
   const content = [{ type: 'input_text', text: `${aiInstructions(record)}${signaturePrompt}${sharedPrompt}${headerRule}${individualRule}${shiftRule}${reviewHint}${calendarRule}\n\nПодпись к сообщению: ${record.source?.caption || 'нет'}` }];
   if (record.kind === 'timesheet') {
+    content.push({ type: 'input_text', text: 'Если в шапке объект пуст и внизу бланка отчётливо виден логотип NESWORK, верни отдельное поле documentBrand: "NESWORK". Не заменяй заполненный адрес объекта названием с логотипа.' });
     content.push({ type: 'input_text', text: 'Перепиши имя сотрудника в исходном алфавите, без перевода или транслитерации. Для projectName возьми название или адрес из поля Baustelle / Unternehmen в шапке; не подставляй вид работ, логотип или адрес из печати ответственного.' });
     content.push({ type: 'input_text', text: 'Для рукописных смен проверь каждую заполненную строку отдельно: дата и чистые часы должны быть из одной строки. Не добавляй даты, которых не видно. Не заменяй записанные часы расчётными и не подгоняй их под итог. Неразборчивый месяц отметь как dateUncertain, не выбирай его по догадке.' });
   }
@@ -636,14 +637,18 @@ function buildAiDraft(state, record, analysis) {
     ? ['company_advance', 'receipt'].includes(analysis.documentType) ? analysis.documentType : 'unknown'
     : defaultType;
   const personMatch = matchPerson(state.people || [], analysis.personName);
-  const projectMatch = matchProject(state.projects || [], analysis.projectName);
+  const projectName = String(analysis.projectName || '').trim();
+  const neswork = purpose === 'timesheet' && !projectName && compactName(analysis.documentBrand) === 'NESWORK'
+    ? (state.projects || []).filter(project => compactName(project.name) === 'NESWORK') : [];
+  const projectMatch = matchProject(state.projects || [], projectName) ||
+    (neswork.length === 1 ? { project: neswork[0], confidence: 1 } : null);
   const draft = {
     documentType,
     confidence: Math.max(0, Math.min(1, Number(analysis.confidence) || 0)),
     summary: String(analysis.summary || ''),
     personName: String(analysis.personName || ''),
     personId: personMatch?.person.id || '',
-    projectName: String(analysis.projectName || ''),
+    projectName: projectName || (neswork.length === 1 ? neswork[0].name : ''),
     projectId: projectMatch?.project.id || '',
     month: inferredMonth(analysis, purpose === 'timesheet' ? `${currentTimesheetYear()}-01-01` : received),
     weekNumber: Number(analysis.weekNumber) || 0,
@@ -672,13 +677,14 @@ function buildAiDraft(state, record, analysis) {
       if (!draft.month || !Number.isInteger(numericDay) || numericDay < 1 || numericDay > daysInMonth(draft.month)) return '';
       return `${draft.month}-${String(numericDay).padStart(2, '0')}`;
     };
-    const addEntry = (month, person, hours, preserveEmpty = false) => {
+    const addEntry = (month, person, hours, preserveEmpty = false, sourceName = '') => {
       if (!month || !person || (!preserveEmpty && !hours.some(value => Number(value) > 0))) return;
       const dayCount = daysInMonth(month);
       const bucket = entriesByMonth.get(month) || new Map();
-      const existing = bucket.get(person.id) || { personId: person.id, personName: person.name, hours: Array.from({ length: dayCount }, () => 0) };
+      const key = person.id || 'unmatched:' + compactName(person.name);
+      const existing = bucket.get(key) || { personId: person.id, personName: person.name, sourceName, hours: Array.from({ length: dayCount }, () => 0) };
       existing.hours = Array.from({ length: dayCount }, (_, index) => Math.max(Number(existing.hours[index]) || 0, Number(hours[index]) || 0));
-      bucket.set(person.id, existing);
+      bucket.set(key, existing);
       entriesByMonth.set(month, bucket);
     };
     const expanded = expandSharedTimesheet(analysis);
@@ -707,10 +713,13 @@ function buildAiDraft(state, record, analysis) {
     if (expanded.warning) draft.warnings.push(expanded.warning);
     draft.sharedSchedule = analysis.layout === 'shared_schedule';
     for (const row of expanded.rows) {
-      const match = matchPerson(state.people || [], row?.personName);
+      const confirmedId = draft.employeeTotals.find(entry => compactName(entry.personName) === compactName(row?.personName))?.personId;
+      const confirmedPerson = confirmedId && (state.people || []).find(person => person.id === confirmedId);
+      let match = confirmedPerson ? { person: confirmedPerson } : matchPerson(state.people || [], row?.personName);
       if (!match) {
-        if (row?.personName) draft.excludedPeople.push(String(row.personName));
-        continue;
+        if (!row?.personName) continue;
+        draft.excludedPeople.push(String(row.personName));
+        match = { person: { id: '', name: String(row.personName) } };
       }
       const rowMonths = new Map();
       const addDay = (value, hoursValue, isAttendance) => {
@@ -726,7 +735,8 @@ function buildAiDraft(state, record, analysis) {
         }
         rowMonths.set(month, hours);
       };
-      const headerTotals = draft.employeeTotals.filter(entry => entry.personId === match.person.id);
+      const headerTotals = draft.employeeTotals.filter(entry => match.person.id
+        ? entry.personId === match.person.id : compactName(entry.personName) === compactName(row.personName));
       const statedTotal = Number(row?.totalHours) || (headerTotals.length === 1 ? headerTotals[0].hours : 0);
       const checked = reconcileShiftHours(Array.isArray(row.dailyHours) ? row.dailyHours : [], statedTotal);
       if (checked.conflict) draft.warnings.push(`${match.person.name}: часы не совпадают со временем смены.`);
@@ -764,7 +774,7 @@ function buildAiDraft(state, record, analysis) {
       if (statedTotal > 0 && Math.abs(statedTotal - extractedTotal) > 0.1) {
         draft.warnings.push(`${match.person.name}: распознано ${Number(extractedTotal.toFixed(2))} ч по дням, в итоге указано ${statedTotal} ч.`);
       }
-      rowMonths.forEach((hours, month) => addEntry(month, match.person, hours, !distribute && attendanceDates.some(date => date.startsWith(month))));
+      rowMonths.forEach((hours, month) => addEntry(month, match.person, hours, !distribute && attendanceDates.some(date => date.startsWith(month)), row.personName));
     }
     draft.monthEntries = Object.fromEntries([...entriesByMonth.entries()].map(([month, entries]) => [month, [...entries.values()]]));
     draft.months = Object.keys(draft.monthEntries).sort();
@@ -783,7 +793,7 @@ function buildAiDraft(state, record, analysis) {
       draft.learnedSharedSchedule = true;
       draft.warnings = [];
     }
-    const recognized = new Set([...Object.values(draft.monthEntries).flat(), ...draft.employeeTotals.filter(row => row.personId)].map(entry => compactName(entry.personName)));
+    const recognized = new Set([...Object.values(draft.monthEntries).flat(), ...draft.employeeTotals].filter(row => row.personId).flatMap(entry => [compactName(entry.personName), compactName(entry.sourceName)]));
     draft.excludedPeople = [...new Set(draft.excludedPeople.filter(name => {
       if (recognized.has(compactName(name))) return false;
       const match = matchPerson(state.people || [], name);
@@ -801,6 +811,7 @@ function isReadyDraft(record) {
     const monthEntries = draft.monthEntries && typeof draft.monthEntries === 'object'
       ? draft.monthEntries
       : { [draft.month || '']: draft.entries || [] };
+    if (Object.values(monthEntries).some(entries => Array.isArray(entries) && entries.some(row => !row.personId))) return false;
     return Boolean((draft.signaturePresent || draft.adminApproved) && (!draft.sharedSchedule || draft.adminApproved || draft.learnedSharedSchedule) && !(draft.warnings || []).length && !(draft.excludedPeople || []).length && draft.projectId && Object.entries(monthEntries).some(([month, entries]) => validMonth(month) && Array.isArray(entries) && entries.some(row => row.hours?.some(hours => Number(hours) > 0))));
   }
   if (record.kind === 'company_funds' && !['company_advance', 'receipt'].includes(draft.documentType)) return false;
