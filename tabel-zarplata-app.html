@@ -3480,13 +3480,31 @@
         const rows = reviewMonthEntries[month].map((entry, index) => {
           const choices = peopleAlphabetically().map(person => `<option value="${escapeHtml(person.id)}" ${person.id === entry.personId ? 'selected' : ''}>${escapeHtml(person.name)}</option>`).join('');
           const cells = Array.from({ length: count }, (_, day) => `<td class="num ${isWeekendDay(month, day) ? 'weekend-cell' : ''}"><input ${hourField(entry.hours?.[day], index, day)} data-review-day="${day}" ${entry.attendancePendingDays?.includes(day + 1) ? 'data-attendance-pending placeholder="×"' : ''} style="min-width:58px"></td>`).join('');
-          return `<tr data-review-row data-month="${escapeHtml(month)}" data-row="${index}"><td><select data-review-person aria-label="Сотрудник" style="min-width:180px"><option value="">Выберите сотрудника</option>${choices}</select>${entry.sourceName ? `<small style="display:block;white-space:normal">${escapeHtml(entry.sourceName)}</small>` : ''}<button type="button" data-select-review-row>Выделить строку</button></td>${cells}<td><button type="button" onclick="removeReviewPerson('${escapeHtml(month)}',${index})">Убрать</button></td></tr>`;
+          return `<tr data-review-row data-month="${escapeHtml(month)}" data-row="${index}"><td><select data-review-person aria-label="Сотрудник" style="min-width:180px"><option value="">Выберите сотрудника</option>${choices}</select>${entry.sourceName ? `<small style="display:block;white-space:normal">${escapeHtml(entry.sourceName)}</small>` : ''}<button type="button" data-select-review-row>Выделить строку</button></td><td class="num"><strong data-review-row-total></strong></td>${cells}<td><button type="button" onclick="removeReviewPerson('${escapeHtml(month)}',${index})">Убрать</button></td></tr>`;
         }).join('');
-        return `<h3>${escapeHtml(monthDisplay(month))}</h3><div class="table-wrap"><table><thead><tr><th>Сотрудник</th>${Array.from({ length: count }, (_, i) => `<th>${i + 1}</th>`).join('')}<th></th></tr></thead><tbody>${rows || `<tr><td colspan="${count + 2}">Сотрудники не добавлены</td></tr>`}</tbody></table></div><div class="toolbar" style="justify-content:flex-start;margin:8px 0 16px"><select id="review-add-${escapeHtml(month)}" aria-label="Добавить сотрудника" style="max-width:300px"><option value="">Выберите сотрудника</option>${options}</select><button type="button" onclick="addReviewPerson('${escapeHtml(month)}')">Добавить сотрудника</button></div>`;
+        return `<h3>${escapeHtml(monthDisplay(month))} · <span data-review-month-total="${escapeHtml(month)}"></span></h3><div class="table-wrap"><table><thead><tr><th>Сотрудник</th><th>Итого, ч</th>${Array.from({ length: count }, (_, i) => `<th>${i + 1}</th>`).join('')}<th></th></tr></thead><tbody>${rows || `<tr><td colspan="${count + 3}">Сотрудники не добавлены</td></tr>`}</tbody></table></div><div class="toolbar" style="justify-content:flex-start;margin:8px 0 16px"><select id="review-add-${escapeHtml(month)}" aria-label="Добавить сотрудника" style="max-width:300px"><option value="">Выберите сотрудника</option>${options}</select><button type="button" onclick="addReviewPerson('${escapeHtml(month)}')">Добавить сотрудника</button></div>`;
       }).join('');
       const attendance = Object.values(reviewMonthEntries).flat().some(row => row.attendancePendingDays?.length)
         ? '<div class="toolbar" style="justify-content:flex-start"><input id="reviewAttendanceHours" inputmode="decimal" aria-label="Часов за отмеченный день" placeholder="Часов за день" style="max-width:150px"><button type="button" data-fill-review-attendance>Заполнить пустые отметки</button></div>' : '';
       editor.innerHTML = `${attendance}<div class="toolbar" style="justify-content:flex-start;margin:12px 0"><input id="reviewAddMonth" type="month" aria-label="Добавить месяц" style="max-width:180px"><button type="button" onclick="addReviewMonth()">Добавить месяц</button></div>${sections || '<p>Добавьте месяц и сотрудников для сверки.</p>'}`;
+      editor.insertAdjacentHTML('beforeend', '<p><strong>Всего: <span data-review-grand-total></span></strong></p>');
+      refreshReviewTotals();
+    }
+    function refreshReviewTotals() {
+      const editor = byId('reviewHoursEditor');
+      if (!editor) return;
+      const months = new Map();
+      let total = 0;
+      editor.querySelectorAll('[data-review-row]').forEach(row => {
+        const hours = [...row.querySelectorAll('[data-review-day]')].reduce((sum, field) => sum + (parseHourCell(field.value) ?? 0), 0);
+        row.querySelector('[data-review-row-total]').textContent = formatHours(hours);
+        months.set(row.dataset.month, (months.get(row.dataset.month) || 0) + hours);
+        total += hours;
+      });
+      editor.querySelectorAll('[data-review-month-total]').forEach(label => {
+        label.textContent = formatHours(months.get(label.dataset.reviewMonthTotal) || 0) + ' ч';
+      });
+      editor.querySelector('[data-review-grand-total]').textContent = formatHours(total) + ' ч';
     }
     function addReviewMonth() {
       const value = byId('reviewAddMonth')?.value;
@@ -5036,6 +5054,7 @@ ${worksheets}
           field.value = String(hours);
           markHourField(field, hours);
         });
+        refreshReviewTotals();
       }
       const toggle = event.target.closest('[data-toggle-review-source]');
       if (toggle) {
@@ -5080,7 +5099,10 @@ ${worksheets}
       if (event.target.matches?.('[data-review-day]')) handleHourKey(event);
     });
     document.addEventListener('input', event => {
-      if (event.target.matches?.('[data-review-day]')) markHourField(event.target);
+      if (event.target.matches?.('[data-review-day]')) {
+        markHourField(event.target);
+        refreshReviewTotals();
+      }
     });
     document.addEventListener('change', event => {
       if (event.target.matches?.('input.hours-input')) event.target.reportValidity();
@@ -5100,6 +5122,7 @@ ${worksheets}
         cell.value = parseHourCell(value) || '';
         markHourField(cell);
       }));
+      refreshReviewTotals();
     });
     byId('inboxReviewPanel').addEventListener('copy', event => {
       const cell = event.target.closest('[data-review-day]');
