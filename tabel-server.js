@@ -358,6 +358,14 @@ function rankPeople(people, name) {
       const a = ordered(left);
       const b = ordered(right);
       if (a === b) return 1;
+      const aa = a.split(' ');
+      const bb = b.split(' ');
+      if (aa.length === 2 && bb.length === 2) {
+        const close = (x, y) => editDistance(x, y) <= (Math.min(x.length, y.length) >= 7 ? 2 : 1);
+        const paired = (close(aa[0], bb[0]) && close(aa[1], bb[1])) ||
+          (close(aa[0], bb[1]) && close(aa[1], bb[0]));
+        if (!paired) return 0;
+      }
       const shared = a.split(' ').some(word => b.split(' ').includes(word));
       return Math.max(nameSimilarity(left, right), shared ? nameSimilarity(a, b) : 0);
     }))) }))
@@ -563,6 +571,7 @@ async function askOpenAi(record, attachment, reviewHint = '', retry = false) {
   const shiftRule = record.kind === 'timesheet' ? '\nДля табеля со сменами считай дату каждой строки из колонки Datum, а не из названия файла. Если цифра месяца неясна или соседние даты противоречат друг другу, верни dateUncertain: true. Для каждой строки с началом и концом добавь к dailyHours startTime и endTime в HH:MM, breakMinutes в минутах (0 только если колонка явно пуста, null если неразборчиво). Hours бери из колонки чистых часов, а totalHours из общего итога; не подгоняй их. Не считай время начала или конца количеством часов.' : '';
   const content = [{ type: 'input_text', text: `${aiInstructions(record)}${signaturePrompt}${sharedPrompt}${headerRule}${individualRule}${shiftRule}${reviewHint}${calendarRule}\n\nПодпись к сообщению: ${record.source?.caption || 'нет'}` }];
   if (record.kind === 'timesheet') {
+    content.push({ type: 'input_text', text: 'Если на одном фото несколько отдельных бланков, прочитай каждый сверху вниз и собери все строки в entries. Для каждого сотрудника верни даты и чистые часы из его бланка, а личный итог из ячейки Zusammen добавь как totalHours. Комментарий с именами и итогами не заменяет entries.' });
     content.push({ type: 'input_text', text: 'Если в шапке объект пуст и внизу бланка отчётливо виден логотип NESWORK, верни отдельное поле documentBrand: "NESWORK". Не заменяй заполненный адрес объекта названием с логотипа.' });
     content.push({ type: 'input_text', text: 'Перепиши имя сотрудника в исходном алфавите, без перевода или транслитерации. Для projectName возьми название или адрес из поля Baustelle / Unternehmen в шапке; не подставляй вид работ, логотип или адрес из печати ответственного.' });
     content.push({ type: 'input_text', text: 'Для рукописных смен проверь каждую заполненную строку отдельно: дата и чистые часы должны быть из одной строки. Не добавляй даты, которых не видно. Не заменяй записанные часы расчётными и не подгоняй их под итог. Неразборчивый месяц отметь как dateUncertain, не выбирай его по догадке.' });
@@ -1053,19 +1062,24 @@ async function processTelegramIncoming(recordId, manual = false) {
     if (latestRecord.kind === 'timesheet' && attachment) {
       const firstDraft = buildAiDraft(latest, latestRecord, analysis);
       const hint = reviewedTimesheetHint(latest, latestRecord, firstDraft);
+      const count = draft => Object.values(draft.monthEntries || {}).flat()
+        .reduce((sum, row) => sum + row.hours.filter(hours => hours > 0).length, 0);
+      const missingRows = count(firstDraft) === 0;
       const hasDiscrepancy = firstDraft.warnings.length > 0;
       const checkOriginal = hasDiscrepancy
         ? '\nПервое чтение выявило расхождение. Перечитай оригинал независимо. Если фото повёрнуто, сначала определи ориентацию бланка. Для каждой заполненной строки отдельно проследи от даты до правого столбца чистых часов и сверь начало, конец и перерыв. Не добавляй даты из пустых строк и не подгоняй часы под итог. Если месяц неясен, отметь dateUncertain.'
         : '';
-      if ((hint || checkOriginal) && !isReadyDraft({ ...latestRecord, ai: firstDraft })) {
+      const checkMissing = missingRows ? '\nВ первом результате не было строк с часами. Проверь каждый видимый бланк и верни отдельно сотрудника, даты и чистые часы. Если поле объекта пустое, проверь фирменный знак внизу.' : '';
+      if ((hint || checkOriginal || checkMissing || !firstDraft.projectId) && !isReadyDraft({ ...latestRecord, ai: firstDraft })) {
         try {
-          const retry = await askOpenAi(latestRecord, attachment, hint + checkOriginal, true);
+          const retry = await askOpenAi(latestRecord, attachment, hint + checkOriginal + checkMissing, true);
           const secondDraft = buildAiDraft(latest, latestRecord, retry);
-          const count = draft => Object.values(draft.monthEntries || {}).flat().length;
           const secondReady = isReadyDraft({ ...latestRecord, ai: secondDraft });
-          if (secondDraft.projectId === firstDraft.projectId && (count(secondDraft) > count(firstDraft)
+          const compatibleProject = !firstDraft.projectId || secondDraft.projectId === firstDraft.projectId;
+          if (compatibleProject && (count(secondDraft) > count(firstDraft)
             || (hasDiscrepancy && count(secondDraft) >= count(firstDraft) && secondDraft.warnings.length < firstDraft.warnings.length)
             || (count(firstDraft) === 0 && (secondDraft.employeeTotals?.length || 0) > (firstDraft.employeeTotals?.length || 0))
+            || (!firstDraft.projectId && secondDraft.projectId && count(secondDraft) >= count(firstDraft))
             || (secondReady && count(secondDraft) === count(firstDraft)))) analysis = retry;
         } catch (error) {
           console.warn('Timesheet review retry failed', error.name);
