@@ -374,7 +374,27 @@ function rankPeople(people, name) {
 
 function matchPerson(people, name) {
   const ranked = rankPeople(people, name);
-  return ranked[0]?.confidence >= 0.8 && ranked[0].confidence - (ranked[1]?.confidence || 0) >= 0.06 ? ranked[0] : null;
+  if (ranked[0]?.confidence >= 0.8 && ranked[0].confidence - (ranked[1]?.confidence || 0) >= 0.06) return ranked[0];
+  const [surname, initial, extra] = compactName(name).split(' ');
+  if (!initial || initial.length !== 1 || extra || surname.length < 5) return null;
+  const candidates = people.filter(person => {
+    const words = compactName(person.name).split(' ');
+    return words.some((word, i) => word.length >= 5 && editDistance(word, surname) <= (surname.length >= 7 ? 2 : 0)
+      && words.some((other, j) => i !== j && other.startsWith(initial)));
+  });
+  return candidates.length === 1 ? { person: candidates[0], confidence: 0.82 } : null;
+}
+
+function inferEqualLunch(days, gross, net) {
+  const values = days.map(day => Number(day.hours));
+  if (days.length < 2 || !(net > 0 && gross > net) || days.some(day => day.breakMinutes != null || day.startTime || day.endTime) ||
+      !values.every(hours => hours === values[0] && hours > 0 && hours <= 24) ||
+      Math.abs(values[0] * days.length - gross) > 0.01) return null;
+  const minutes = (gross - net) * 60 / days.length;
+  const hours = net / days.length;
+  if (minutes < 15 || minutes > 120 || Math.abs(minutes / 5 - Math.round(minutes / 5)) > 1e-6 ||
+      Math.abs(hours * 100 - Math.round(hours * 100)) > 1e-6) return null;
+  return { minutes: Math.round(minutes), days: days.map(day => ({ ...day, hours })) };
 }
 
 function matchProject(projects, name) {
@@ -699,15 +719,18 @@ function buildAiDraft(state, record, analysis) {
     };
     const expanded = expandSharedTimesheet(analysis);
     if (analysis.dateUncertain === true) draft.warnings.push('Даты в оригинале неоднозначны. Сверьте месяц и дни.');
+    const confirmedPersonId = name => {
+      const alias = compactName(name);
+      if (!alias || !alias.includes(' ')) return new Set();
+      return new Set((state.telegram?.inbox || []).filter(item => item.id !== record.id && item.kind === 'timesheet' && item.status === 'applied')
+        .flatMap(item => Object.values(item.reviewHistory?.at(-1)?.corrected || {}).flat())
+        .filter(entry => compactName(entry.sourceName) === alias && (state.people || []).some(person => person.id === entry.personId))
+        .map(entry => entry.personId));
+    };
     draft.employeeTotals = (Array.isArray(analysis.employeeTotals) ? analysis.employeeTotals : []).slice(0, 100)
       .filter(row => typeof row?.personName === 'string' && row.personName.trim() && Number(row.hours) > 0 && Number(row.hours) <= 744)
       .map(row => {
-        const alias = compactName(row.personName);
-        const confirmed = new Set((state.telegram?.inbox || []).filter(item => draft.projectId && item.id !== record.id
-          && item.kind === 'timesheet' && item.status === 'applied' && item.ai?.projectId === draft.projectId)
-          .flatMap(item => Object.values(item.reviewHistory?.at(-1)?.corrected || {}).flat())
-          .filter(entry => alias && compactName(entry.sourceName) === alias && (state.people || []).some(person => person.id === entry.personId))
-          .map(entry => entry.personId));
+        const confirmed = confirmedPersonId(row.personName);
         return { personName: row.personName.slice(0, 160), hours: Number(row.hours),
           personId: confirmed.size === 1 ? [...confirmed][0] : confirmed.size ? '' : matchPerson(state.people || [], row.personName)?.person.id || '' };
       });
@@ -723,9 +746,10 @@ function buildAiDraft(state, record, analysis) {
     if (expanded.warning) draft.warnings.push(expanded.warning);
     draft.sharedSchedule = analysis.layout === 'shared_schedule';
     for (const row of expanded.rows) {
-      const confirmedId = draft.employeeTotals.find(entry => compactName(entry.personName) === compactName(row?.personName))?.personId;
+      const confirmed = confirmedPersonId(row?.personName);
+      const confirmedId = confirmed.size === 1 ? [...confirmed][0] : '';
       const confirmedPerson = confirmedId && (state.people || []).find(person => person.id === confirmedId);
-      let match = confirmedPerson ? { person: confirmedPerson } : matchPerson(state.people || [], row?.personName);
+      let match = confirmedPerson ? { person: confirmedPerson } : confirmed.size ? null : matchPerson(state.people || [], row?.personName);
       if (!match) {
         if (!row?.personName) continue;
         draft.excludedPeople.push(String(row.personName));
@@ -750,9 +774,11 @@ function buildAiDraft(state, record, analysis) {
       const netTotal = Number(row?.netTotalHours);
       const statedTotal = (netTotal > 0 && netTotal <= 744 ? netTotal : 0) || Number(row?.totalHours) || (headerTotals.length === 1 ? headerTotals[0].hours : 0);
       const checked = reconcileShiftHours(Array.isArray(row.dailyHours) ? row.dailyHours : [], statedTotal);
+      const lunch = !checked.conflict && analysis.dateUncertain !== true && inferEqualLunch(checked.days, Number(row?.grossTotalHours), netTotal);
+      if (lunch) draft.warnings.push(`${match.person.name}: в черновике вычтено по ${lunch.minutes} мин обеда из одинаковых смен. Проверьте распределение перед внесением.`);
       if (checked.conflict) draft.warnings.push(`${match.person.name}: часы не совпадают со временем смены.`);
       const seenDates = new Set();
-      for (const item of checked.days) {
+      for (const item of lunch ? lunch.days : checked.days) {
         const date = item?.date ? validDate(item.date, '') : fallbackDate(item?.day);
         if (!date || seenDates.has(date) || (draft.periodStart && date < draft.periodStart) || (draft.periodEnd && date > draft.periodEnd)) {
           draft.warnings.push(`${match.person.name}: неверная, повторная или выходящая за период дата.`);

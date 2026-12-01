@@ -3345,7 +3345,7 @@
           sheetLinks.forEach(sheet => {
             const button = document.createElement('button');
             button.type = 'button';
-            button.textContent = 'Табель · ' + monthDisplay(sheetMonth(sheet));
+          button.textContent = 'Редактировать часы · ' + monthDisplay(sheetMonth(sheet));
             button.addEventListener('click', () => openSheetForEditing(sheet.id));
             toolbar.prepend(button);
           });
@@ -4370,6 +4370,7 @@
       return Number.isFinite(value) ? value : null;
     }
     function beginTableSumSelection(target, event) {
+      if (target.closest?.('#reviewHoursEditor')) return;
       const cell = target.closest?.('td');
       if (!cell || cell.closest('#hoursTable') || selectableCellNumber(cell) === null) return;
       event?.preventDefault();
