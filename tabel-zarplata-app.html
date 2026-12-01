@@ -3256,10 +3256,11 @@
           ? `<div class="row-actions"><select id="telegram-chat-${item.id}"><option value="timesheet">Табели</option><option value="salary_advance">Личные авансы</option><option value="company_funds">Рабочие деньги и чеки</option><option value="compensation">Компенсации</option><option value="mandate">Мандаты</option><option value="russo">Руссо: выплаты</option><option value="approval">Подтверждения</option></select><button class="good" onclick="configureTelegramChat('${item.id}')">Назначить чат</button></div>`
           : '';
         const canProcess = !item.retryAt && !item.autoApplied && (['received', 'failed', 'history_imported'].includes(item.status) || (item.kind === 'timesheet' && item.status === 'needs_review')) && !['unconfigured', 'russo', 'approval'].includes(item.kind);
-        const reviewButton = item.status === 'needs_review' ? `<button data-inbox-review="${escapeHtml(item.id)}">Проверить</button>` : '';
+        const reviewButton = item.status === 'needs_review' ? `<button data-inbox-review="${escapeHtml(item.id)}">Проверить</button>`
+          : item.kind === 'timesheet' && item.status === 'applied' ? `<button data-inbox-review="${escapeHtml(item.id)}">Открыть проверку</button>` : '';
         const failedMandateSource = ((item.kind === 'mandate' && item.status === 'failed') || item.status === 'history_imported') && item.source?.localFile ? `<a class="button" target="_blank" rel="noopener" href="${CLOUD_API.replace(/\/api\/state$/, '')}/api/telegram/source/${encodeURIComponent(item.id)}">Открыть оригинал</a>` : '';
         const regularActions = item.status === 'applied' || item.status === 'rejected'
-          ? ''
+          ? reviewButton
           : chatSetup || `<div class="row-actions">${canProcess ? `<button onclick="processTelegramIncoming('${item.id}')">${item.status !== 'received' ? 'Повторить ИИ' : 'Распознать ИИ'}</button>` : ''}${reviewButton}${failedMandateSource}${canApply ? `<button class="good" onclick="applyTelegramIncoming('${item.id}')">Внести</button>` : ''}<button class="danger" onclick="rejectTelegramIncoming('${item.id}')">Исключить</button></div>`;
         const actions = showDeletedInbox ? `<button data-inbox-restore="${escapeHtml(item.id)}">Восстановить</button>` : `${regularActions}<button class="danger" data-inbox-hide="${escapeHtml(item.id)}">Удалить</button>`;
         const statusText = item.autoApplied ? 'Внесено автоматически' : item.retryAt ? 'Ожидает повтора' : incomingStatusText(item.status);
@@ -3290,7 +3291,7 @@
       const target = byId('inboxReviewPanel');
       if (!target) return;
       const item = state.telegram?.inbox?.find(record => record.id === activeInboxReviewId);
-      if (!item || item.status === 'applied' || item.status === 'rejected') {
+      if (!item || (item.status === 'applied' && item.kind !== 'timesheet') || item.status === 'rejected') {
         target.innerHTML = '';
         return;
       }
@@ -3314,7 +3315,7 @@
       const companyType = item.kind === 'company_funds' ? `<div><label>Тип операции</label><select id="telegramReviewDocumentType"><option value="unknown" ${draft.documentType === 'unknown' ? 'selected' : ''}>Выберите тип</option><option value="company_advance" ${draft.documentType === 'company_advance' ? 'selected' : ''}>Выдача рабочих денег</option><option value="receipt" ${draft.documentType === 'receipt' ? 'selected' : ''}>Чек по рабочим деньгам</option></select></div>` : '';
       const signatureStatus = draft.signaturePresent
         ? `<p class="hint"><strong>Подпись ответственного:</strong> обнаружена${draft.signerName ? `, ${escapeHtml(draft.signerName)}` : ''}${draft.signerRole ? ` (${escapeHtml(draft.signerRole)})` : ''}.</p>`
-        : `<p class="hint"><strong>Подпись ответственного:</strong> не обнаружена. Такой табель требует вашего подтверждения.</p>`;
+        : `<p class="hint"><strong>Подпись ответственного:</strong> не обнаружена.${item.status === 'applied' ? '' : ' Такой табель требует вашего подтверждения.'}</p>`;
       const timesheetDetails = isTimesheet
         ? `${signatureStatus}${Array.isArray(draft.warnings) && draft.warnings.length ? `<ul class="hint">${draft.warnings.map(warning => `<li>${escapeHtml(warning)}</li>`).join('')}</ul>` : ''}${draft.employeeTotals?.length ? `<p>Итоги из шапки: ${draft.employeeTotals.map(row => `${escapeHtml(row.personName)}: ${escapeHtml(row.hours)} ч`).join(' · ')}</p>` : ''}${draft.excludedPeople?.length ? `<p class="hint">Не сопоставлены: ${draft.excludedPeople.map(escapeHtml).join(', ')}</p>` : ''}${draft.personSuggestions?.some(row => row.candidates.length) ? `<ul>${draft.personSuggestions.filter(row => row.candidates.length).map(row => `<li>${escapeHtml(row.name)}: ${row.candidates.map(escapeHtml).join(', ')}</li>`).join('')}</ul>` : ''}<div id="reviewHoursEditor"></div>`
         : '';
@@ -3330,7 +3331,25 @@
           : `<iframe src="${sourceUrl}?preview=pdf" title="Оригинал табеля PDF"></iframe>`}</div></aside>`;
         body.append(fields);
       }
-      if (isTimesheet) renderReviewHours();
+      if (isTimesheet) {
+        renderReviewHours();
+        if (item.status === 'applied') {
+          target.querySelector('h3').textContent = 'Сохранённая проверка табеля';
+          target.querySelectorAll('.panel-body input, .panel-body textarea').forEach(field => { field.readOnly = true; });
+          target.querySelectorAll('.panel-body select').forEach(field => { field.disabled = true; });
+          target.querySelectorAll('#reviewHoursEditor button, #reviewAddMonth, [id^="review-add-"], button[onclick^="saveTelegramReview"]')
+            .forEach(control => { control.hidden = true; control.style.display = 'none'; });
+          const sheetLinks = state.timesheets.filter(sheet => sheet.sourceIncomingId === item.id || sheet.sourceIncomingIds?.includes(item.id));
+          const toolbar = target.querySelector('.panel-head .toolbar');
+          sheetLinks.forEach(sheet => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = 'Табель · ' + monthDisplay(sheetMonth(sheet));
+            button.addEventListener('click', () => openSheetForEditing(sheet.id));
+            toolbar.prepend(button);
+          });
+        }
+      }
     }
     function openTelegramReview(id) {
       activeInboxReviewId = id;
@@ -3338,7 +3357,7 @@
       const draft = item?.ai || {};
       const source = Object.keys(draft.monthEntries || {}).length ? draft.monthEntries : (draft.month ? { [draft.month]: draft.entries || [] } : {});
       reviewMonthEntries = JSON.parse(JSON.stringify(source));
-      if (draft.month && Array.isArray(draft.employeeTotals)) {
+      if (item?.status !== 'applied' && draft.month && Array.isArray(draft.employeeTotals)) {
         const rows = reviewMonthEntries[draft.month] ||= [];
         for (const row of draft.employeeTotals) {
           const personId = getPerson(row.personId) ? row.personId : '';
@@ -3468,7 +3487,7 @@
     }
     function saveTelegramReview(id) {
       const item = state.telegram?.inbox?.find(record => record.id === id);
-      if (!item) return;
+      if (!item || item.status === 'applied') return;
       if (item.kind === 'timesheet' && !collectReviewHours()) return;
       if (item.kind === 'timesheet' && (!Object.values(reviewMonthEntries).some(entries => entries.length) || Object.values(reviewMonthEntries).some(entries => entries.some(entry => !entry.hours?.some(hours => hours > 0))))) {
         alert('Добавьте сотрудников и укажите отработанные часы для каждой строки.'); return;
@@ -5020,7 +5039,7 @@ ${worksheets}
     });
     document.addEventListener('paste', event => {
       const input = event.target;
-      if (!input.matches?.('[data-review-day]')) return;
+      if (!input.matches?.('[data-review-day]') || input.readOnly) return;
       event.preventDefault();
       const grid = parseHoursClipboard(event.clipboardData?.getData('text/plain'));
       if (grid.some(line => line.some(value => parseHourCell(value) === null))) return alert('Вставка отменена: часы должны быть числом от 0 до 24.');
