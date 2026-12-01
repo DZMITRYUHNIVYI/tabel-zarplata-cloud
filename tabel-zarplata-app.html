@@ -1613,7 +1613,7 @@
             </div>
           </div>
         </div>
-        <div class="panel"><div class="panel-head"><h2>Сотрудники</h2><button id="exportPeopleByProjectBtn">Excel по объектам</button></div><div class="panel-body"><div style="margin-bottom:10px"><label>Быстрый фильтр</label><input id="peopleFilter" placeholder="Имя, юр. лицо, счет или объект"></div><div class="table-wrap"><table id="peopleTable"></table></div></div></div>
+        <div class="panel"><div class="panel-head"><h2>Сотрудники</h2><button id="exportPeopleByProjectBtn">Excel по объектам</button></div><div class="panel-body"><div class="toolbar" style="justify-content:flex-start;align-items:end;margin-bottom:12px"><div><label for="activeRosterMonth">Месяц отчёта</label><input type="month" id="activeRosterMonth"></div><button type="button" class="primary" id="exportActiveRosterBtn">Актуальные сотрудники · Excel</button></div><div style="margin-bottom:10px"><label>Быстрый фильтр</label><input id="peopleFilter" placeholder="Имя, юр. лицо, счет или объект"></div><div class="table-wrap"><table id="peopleTable"></table></div></div></div>
       </div>
     </section>
     <section id="projects" class="view">
@@ -2368,6 +2368,8 @@
       return `<div class="metric"><div class="name">${name}</div><div class="value">${value}</div><div class="hint">${hint}</div></div>`;
     }
     function renderPeople() {
+      const rosterMonth = byId('activeRosterMonth');
+      if (!rosterMonth.value) rosterMonth.value = state.timesheets.map(sheetMonth).sort().at(-1) || today().slice(0, 7);
       const filter = (byId('peopleFilter')?.value || '').trim().toLowerCase();
       const filteredPeople = state.people.filter(person => {
         const lastProject = lastProjectForPerson(person.id);
@@ -4715,6 +4717,44 @@ ${worksheets}
       const worksheet = `<Worksheet ss:Name="${xmlAttr((project?.name || 'Табель').slice(0, 31))}"><Table>${columns}${header}${employeeRows}${footer}</Table><WorksheetOptions xmlns="urn:schemas-microsoft-com:office:excel"><FreezePanes/><FrozenNoSplit/><SplitHorizontal>4</SplitHorizontal><TopRowBottomPane>4</TopRowBottomPane><SplitVertical>1</SplitVertical><LeftColumnRightPane>1</LeftColumnRightPane><ProtectObjects>False</ProtectObjects><ProtectScenarios>False</ProtectScenarios></WorksheetOptions></Worksheet>`;
       downloadExcelXml(worksheet, `tabel-${safeFileName(project?.name)}-${month}.xls`);
     }
+    function latestRosterRows(month, sheets, inbox, people, projects) {
+      const byId = new Map(inbox.filter(item => item.kind === 'timesheet' && item.status === 'applied').map(item => [item.id, item]));
+      const names = new Map(people.map(person => [person.id, person.name]));
+      const objects = new Map(projects.map(project => [project.id, project.name]));
+      const latest = new Map();
+      const lastDay = entries => entries.reduce((max, row) => Math.max(max,
+        (row.hours || []).findLastIndex(hours => Number(hours) > 0) + 1), 0);
+      for (const sheet of sheets) {
+        if (sheetMonth(sheet) !== month) continue;
+        const sources = [...new Set([sheet.sourceIncomingId, ...(sheet.sourceIncomingIds || [])].filter(Boolean))]
+          .map(id => byId.get(id)).filter(item => item?.ai?.projectId === sheet.projectId)
+          .map(item => ({ entries: item.ai.monthEntries?.[month] || (item.ai.month === month ? item.ai.entries : []) || [],
+            received: item.source?.originalDate || item.receivedAt || item.appliedAt || '', type: 'Последний внесённый документ' }))
+          .filter(item => lastDay(item.entries) > 0);
+        const candidates = sources.length ? sources : [{ entries: sheet.entries || [], received: '', type: 'Месячный табель (без исходного документа)' }];
+        for (const candidate of candidates) {
+          const day = lastDay(candidate.entries);
+          if (!day) continue;
+          const previous = latest.get(sheet.projectId);
+          if (!previous || day > previous.day || (day === previous.day && candidate.received > previous.received)) {
+            latest.set(sheet.projectId, { ...candidate, day });
+          }
+        }
+      }
+      return [...latest].sort(([a], [b]) => (objects.get(a) || '').localeCompare(objects.get(b) || '', 'ru'))
+        .flatMap(([projectId, item]) => [...new Set(item.entries.filter(row => lastDay([row]) > 0).map(row => row.personId))]
+          .map(id => names.get(id)).filter(Boolean).sort((a, b) => a.localeCompare(b, 'ru'))
+          .map(name => [objects.get(projectId) || 'Без объекта', name, month + '-' + String(item.day).padStart(2, '0'), item.type]));
+    }
+    function exportActiveRosterExcel() {
+      const month = byId('activeRosterMonth').value;
+      if (!month) return alert('Выберите месяц отчёта.');
+      const rows = latestRosterRows(month, state.timesheets, state.telegram?.inbox || [], state.people, state.projects);
+      if (!rows.length) return alert('За выбранный месяц нет внесённых часов.');
+      downloadExcelXml(excelSheet({ name: 'Актуальные сотрудники', rows: [
+        ['Объект', 'Сотрудник', 'Последний день в табеле', 'Источник'], ...rows,
+      ] }), `aktualnye-sotrudniki-${month}.xls`);
+    }
     function exportPeopleByProjectExcel() {
       const rows = payrollRows().sort((a, b) => a.projectName.localeCompare(b.projectName, 'ru') || a.personName.localeCompare(b.personName, 'ru'));
       if (!rows.length) return alert('Нет данных сотрудников для выгрузки.');
@@ -4959,6 +4999,7 @@ ${worksheets}
     byId('saveTimesheetBtn').addEventListener('click', saveTimesheet);
     byId('exportCurrentSheetBtn').addEventListener('click', exportCurrentTimesheetExcel);
     byId('exportPeopleByProjectBtn').addEventListener('click', exportPeopleByProjectExcel);
+    byId('exportActiveRosterBtn').addEventListener('click', exportActiveRosterExcel);
     byId('deleteSheetBtn').addEventListener('click', deleteSheet);
     byId('copyPrevWeekBtn').addEventListener('click', copyPrevWeek);
     byId('hoursTable').addEventListener('keydown', handleHourKey, true);
