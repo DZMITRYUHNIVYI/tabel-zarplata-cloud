@@ -1482,6 +1482,7 @@
     .review-source-viewport iframe { display: block; width: 100%; height: 100%; border: 0; }
     .review-fields { min-width: 0; }
     #reviewHoursEditor .hours-input { min-height: 36px; font-size: 15px; cursor: text; }
+    #reviewHoursEditor .review-selected { outline: 2px solid #176b87; outline-offset: -2px; }
     @media (max-width: 850px) {
       .review-comparison { grid-template-columns: minmax(0, 1fr); }
       .review-source { position: static; }
@@ -3457,7 +3458,7 @@
         const rows = reviewMonthEntries[month].map((entry, index) => {
           const choices = peopleAlphabetically().map(person => `<option value="${escapeHtml(person.id)}" ${person.id === entry.personId ? 'selected' : ''}>${escapeHtml(person.name)}</option>`).join('');
           const cells = Array.from({ length: count }, (_, day) => `<td class="num ${isWeekendDay(month, day) ? 'weekend-cell' : ''}"><input ${hourField(entry.hours?.[day], index, day)} data-review-day="${day}" ${entry.attendancePendingDays?.includes(day + 1) ? 'data-attendance-pending placeholder="×"' : ''} style="min-width:58px"></td>`).join('');
-          return `<tr data-review-row data-month="${escapeHtml(month)}" data-row="${index}"><td><select data-review-person aria-label="Сотрудник" style="min-width:180px"><option value="">Выберите сотрудника</option>${choices}</select>${entry.sourceName ? `<small style="display:block;white-space:normal">${escapeHtml(entry.sourceName)}</small>` : ''}</td>${cells}<td><button type="button" onclick="removeReviewPerson('${escapeHtml(month)}',${index})">Убрать</button></td></tr>`;
+          return `<tr data-review-row data-month="${escapeHtml(month)}" data-row="${index}"><td><select data-review-person aria-label="Сотрудник" style="min-width:180px"><option value="">Выберите сотрудника</option>${choices}</select>${entry.sourceName ? `<small style="display:block;white-space:normal">${escapeHtml(entry.sourceName)}</small>` : ''}<button type="button" data-select-review-row>Выделить строку</button></td>${cells}<td><button type="button" onclick="removeReviewPerson('${escapeHtml(month)}',${index})">Убрать</button></td></tr>`;
         }).join('');
         return `<h3>${escapeHtml(monthDisplay(month))}</h3><div class="table-wrap"><table><thead><tr><th>Сотрудник</th>${Array.from({ length: count }, (_, i) => `<th>${i + 1}</th>`).join('')}<th></th></tr></thead><tbody>${rows || `<tr><td colspan="${count + 2}">Сотрудники не добавлены</td></tr>`}</tbody></table></div><div class="toolbar" style="justify-content:flex-start;margin:8px 0 16px"><select id="review-add-${escapeHtml(month)}" aria-label="Добавить сотрудника" style="max-width:300px"><option value="">Выберите сотрудника</option>${options}</select><button type="button" onclick="addReviewPerson('${escapeHtml(month)}')">Добавить сотрудника</button></div>`;
       }).join('');
@@ -4986,6 +4987,24 @@ ${worksheets}
       if (restore) setInboxHidden(restore.dataset.inboxRestore, false);
     });
     byId('inboxReviewPanel').addEventListener('click', event => {
+      const rowButton = event.target.closest('[data-select-review-row]');
+      const reviewCell = event.target.closest('[data-review-day]');
+      if (rowButton || reviewCell) {
+        const row = (rowButton || reviewCell).closest('[data-review-row]');
+        const cells = [...row.querySelectorAll('[data-review-day]')];
+        const start = rowButton ? cells[0] : reviewCell;
+        const end = rowButton ? cells.at(-1) : reviewCell;
+        const editor = byId('reviewHoursEditor');
+        const anchor = event.shiftKey && start.closest('table') === editor.reviewAnchor?.closest('table') ? editor.reviewAnchor : start;
+        editor.reviewAnchor = anchor;
+        editor.querySelectorAll('.review-selected').forEach(cell => cell.classList.remove('review-selected'));
+        const inRange = (value, a, b) => value >= Math.min(a, b) && value <= Math.max(a, b);
+        start.closest('table').querySelectorAll('[data-review-day]').forEach(cell => {
+          if (inRange(+cell.dataset.row, +anchor.dataset.row, +end.dataset.row) &&
+              inRange(+cell.dataset.col, +anchor.dataset.col, +end.dataset.col)) cell.classList.add('review-selected');
+        });
+        if (rowButton) start.focus({ preventScroll: true });
+      }
       if (event.target.closest('[data-fill-review-attendance]')) {
         const hours = parseHourCell(byId('reviewAttendanceHours').value);
         if (!(hours > 0)) { alert('Введите число больше 0 и не больше 24.'); return; }
@@ -5052,6 +5071,19 @@ ${worksheets}
         cell.value = parseHourCell(value) || '';
         markHourField(cell);
       }));
+    });
+    byId('inboxReviewPanel').addEventListener('copy', event => {
+      const cell = event.target.closest('[data-review-day]');
+      if (!cell?.classList.contains('review-selected') || !event.clipboardData) return;
+      const selected = [...cell.closest('table').querySelectorAll('.review-selected')];
+      if (selected.length < 2) return;
+      const rows = new Map();
+      selected.forEach(input => {
+        if (!rows.has(input.dataset.row)) rows.set(input.dataset.row, []);
+        rows.get(input.dataset.row).push(input.value);
+      });
+      event.clipboardData.setData('text/plain', [...rows.values()].map(row => row.join('\t')).join('\n'));
+      event.preventDefault();
     });
     byId('hoursTable').addEventListener('click', event => {
       if (event.target?.classList?.contains('hours-input')) selectHourCell(event.target, event);

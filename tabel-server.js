@@ -571,6 +571,7 @@ async function askOpenAi(record, attachment, reviewHint = '', retry = false) {
   const shiftRule = record.kind === 'timesheet' ? '\nДля табеля со сменами считай дату каждой строки из колонки Datum, а не из названия файла. Если цифра месяца неясна или соседние даты противоречат друг другу, верни dateUncertain: true. Для каждой строки с началом и концом добавь к dailyHours startTime и endTime в HH:MM, breakMinutes в минутах (0 только если колонка явно пуста, null если неразборчиво). Hours бери из колонки чистых часов, а totalHours из общего итога; не подгоняй их. Не считай время начала или конца количеством часов.' : '';
   const content = [{ type: 'input_text', text: `${aiInstructions(record)}${signaturePrompt}${sharedPrompt}${headerRule}${individualRule}${shiftRule}${reviewHint}${calendarRule}\n\nПодпись к сообщению: ${record.source?.caption || 'нет'}` }];
   if (record.kind === 'timesheet') {
+    content.push({ type: 'input_text', text: 'Если есть итоги до и после обеда (break time / excluding lunch), различай их: grossTotalHours — до вычета, netTotalHours и totalHours — после вычета. В dailyHours.hours указывай чистые часы, если они прямо указаны или вычисляются из явно указанного перерыва по дням. Не вычитай обед повторно. Если известен лишь общий вычет за неделю, но не по дням, не придумывай его распределение: оставь прочитанные дневные числа для сверки и верни оба итога.' });
     content.push({ type: 'input_text', text: 'Если на одном фото несколько отдельных бланков, прочитай каждый сверху вниз и собери все строки в entries. Для каждого сотрудника верни даты и чистые часы из его бланка, а личный итог из ячейки Zusammen добавь как totalHours. Комментарий с именами и итогами не заменяет entries.' });
     content.push({ type: 'input_text', text: 'Если в шапке объект пуст и внизу бланка отчётливо виден логотип NESWORK, верни отдельное поле documentBrand: "NESWORK". Не заменяй заполненный адрес объекта названием с логотипа.' });
     content.push({ type: 'input_text', text: 'Перепиши имя сотрудника в исходном алфавите, без перевода или транслитерации. Для projectName возьми название или адрес из поля Baustelle / Unternehmen в шапке; не подставляй вид работ, логотип или адрес из печати ответственного.' });
@@ -746,7 +747,8 @@ function buildAiDraft(state, record, analysis) {
       };
       const headerTotals = draft.employeeTotals.filter(entry => match.person.id
         ? entry.personId === match.person.id : compactName(entry.personName) === compactName(row.personName));
-      const statedTotal = Number(row?.totalHours) || (headerTotals.length === 1 ? headerTotals[0].hours : 0);
+      const netTotal = Number(row?.netTotalHours);
+      const statedTotal = (netTotal > 0 && netTotal <= 744 ? netTotal : 0) || Number(row?.totalHours) || (headerTotals.length === 1 ? headerTotals[0].hours : 0);
       const checked = reconcileShiftHours(Array.isArray(row.dailyHours) ? row.dailyHours : [], statedTotal);
       if (checked.conflict) draft.warnings.push(`${match.person.name}: часы не совпадают со временем смены.`);
       const seenDates = new Set();
@@ -780,6 +782,9 @@ function buildAiDraft(state, record, analysis) {
         draft.warnings.push(`${match.person.name}: часы по отметкам нельзя однозначно распределить. Даты: ${attendanceDates.join(', ') || 'не определены'}.`);
       }
       const extractedTotal = [...rowMonths.values()].flat().reduce((total, value) => total + value, 0);
+      if (netTotal > 0 && Number(row?.grossTotalHours) > netTotal && Math.abs(extractedTotal - netTotal) > 0.1) {
+        draft.warnings.push(`${match.person.name}: итог после вычета обеда — ${netTotal} ч; проверьте перерывы по дням.`);
+      }
       if (statedTotal > 0 && Math.abs(statedTotal - extractedTotal) > 0.1) {
         draft.warnings.push(`${match.person.name}: распознано ${Number(extractedTotal.toFixed(2))} ч по дням, в итоге указано ${statedTotal} ч.`);
       }
