@@ -1435,7 +1435,7 @@
     #entityDetails::backdrop { background: #10262c66; }
     #inbox .inbox-filters {
       display: grid;
-      grid-template-columns: minmax(0, 2fr) minmax(140px, 1fr);
+      grid-template-columns: minmax(0, 2fr) repeat(2, minmax(140px, 1fr));
       gap: 10px;
       margin: 14px 0;
     }
@@ -1803,6 +1803,14 @@
           </details>
           <div class="inbox-filters">
             <input id="inboxSearch" type="search" aria-label="Поиск во входящих" placeholder="Чат, файл, объект или сотрудник">
+            <select id="inboxFormatFilter" aria-label="Формат входящего">
+              <option value="">Все форматы</option>
+              <option value="message">Сообщения</option>
+              <option value="image">Фото</option>
+              <option value="excel">Excel</option>
+              <option value="pdf">PDF</option>
+              <option value="file">Другие файлы</option>
+            </select>
             <select id="inboxStatusFilter" aria-label="Статус сообщения">
               <option value="">Все статусы</option>
               <option value="needs_review">Нужна проверка</option>
@@ -3208,6 +3216,14 @@
       const person = getPerson(draft.personId);
       return `${person?.name || draft.personName || 'Сотрудник не определён'} · ${draft.amount ? money(draft.amount, draft.currency) : 'сумма не определена'}`;
     }
+    function incomingFormat(source = {}) {
+      const mime = String(source.mimeType || '').toLowerCase();
+      const name = `${source.fileName || ''} ${source.localFile || ''}`;
+      if (mime === 'application/pdf' || /\.pdf(?:\s|$)/i.test(name)) return 'pdf';
+      if (/excel|spreadsheetml|spreadsheet\.binary/i.test(mime) || /\.xls[xmb]?(?:\s|$)/i.test(name)) return 'excel';
+      if (mime.startsWith('image/') || /\.(?:jpe?g|png|webp|gif|bmp|heic|heif|tiff?)(?:\s|$)/i.test(name)) return 'image';
+      return source.fileId || source.localFile || source.fileName ? 'file' : 'message';
+    }
     function renderInbox(preserveReview = false) {
       const metrics = byId('inboxMetrics');
       const tableTarget = byId('inboxTable');
@@ -3225,8 +3241,9 @@
         metric('Внесено', applied, 'Подтверждённые записи')
       ].join('');
       const status = byId('inboxStatusFilter').value;
+      const format = byId('inboxFormatFilter').value;
       const query = byId('inboxSearch').value.trim().toLocaleLowerCase('ru-RU');
-      const matches = inbox.filter(item => (!status || (item.retryAt ? 'retry' : item.status) === status) && (!query ||
+      const matches = inbox.filter(item => (!format || incomingFormat(item.source) === format) && (!status || (item.retryAt ? 'retry' : item.status) === status) && (!query ||
         [item.source?.chatTitle, item.source?.fileName, item.source?.caption, incomingSummary(item),
           item.ai?.personName, ...(item.ai?.entries || []).map(entry => entry.personName)]
           .join(' ').toLocaleLowerCase('ru-RU').includes(query)));
@@ -3250,7 +3267,7 @@
           : '';
         return [incomingKindText(item.kind), escapeHtml(item.source?.chatTitle || 'Telegram'), escapeHtml(item.source?.fileName || item.source?.caption || 'Сообщение'), escapeHtml(incomingSummary(item)), `<span class="status ${incomingStatusClass(item.status)}">${statusText}</span>${retryTime}${errorDetails}`, received, actions];
       });
-      tableTarget.innerHTML = table(['Тип', 'Чат', 'Источник', 'Результат ИИ', 'Статус', 'Получено', ''], rows, query || status ? 'По выбранным фильтрам ничего не найдено' : 'Входящих сообщений из Telegram пока нет');
+      tableTarget.innerHTML = table(['Тип', 'Чат', 'Источник', 'Результат ИИ', 'Статус', 'Получено', ''], rows, query || status || format ? 'По выбранным фильтрам ничего не найдено' : 'Входящих сообщений из Telegram пока нет');
       tableTarget.querySelectorAll('button[data-inbox-review]').forEach(button => {
         button.addEventListener('click', () => openTelegramReview(button.dataset.inboxReview));
       });
@@ -4897,6 +4914,7 @@ ${worksheets}
     byId('inboxDeletedBtn').addEventListener('click', () => { showDeletedInbox = !showDeletedInbox; activeInboxReviewId = null; renderInbox(); });
     byId('inboxSearch').addEventListener('input', () => renderInbox(true));
     byId('inboxStatusFilter').addEventListener('change', () => renderInbox(true));
+    byId('inboxFormatFilter').addEventListener('change', () => renderInbox(true));
     byId('telegramHistoryFile').addEventListener('change', auditTelegramHistory);
     byId('telegramHistoryImportBtn').addEventListener('click', () => byId('telegramHistoryFolder').click());
     byId('telegramHistoryFolder').addEventListener('change', importTelegramHistoryFolder);
