@@ -783,7 +783,15 @@ function buildAiDraft(state, record, analysis) {
       if (statedTotal > 0 && Math.abs(statedTotal - extractedTotal) > 0.1) {
         draft.warnings.push(`${match.person.name}: распознано ${Number(extractedTotal.toFixed(2))} ч по дням, в итоге указано ${statedTotal} ч.`);
       }
-      rowMonths.forEach((hours, month) => addEntry(month, match.person, hours, !distribute && attendanceDates.some(date => date.startsWith(month)), row.personName));
+      rowMonths.forEach((hours, month) => {
+        const marked = attendanceDates.filter(date => date.startsWith(month));
+        addEntry(month, match.person, hours, !distribute && marked.length > 0, row.personName);
+        if (!statedTotal && !invalidAttendance && analysis.dateUncertain !== true && marked.length) {
+          const key = match.person.id || 'unmatched:' + compactName(match.person.name);
+          const entry = entriesByMonth.get(month)?.get(key);
+          if (entry) entry.attendancePendingDays = [...new Set([...(entry.attendancePendingDays || []), ...marked.map(date => Number(date.slice(-2)))])];
+        }
+      });
     }
     draft.monthEntries = Object.fromEntries([...entriesByMonth.entries()].map(([month, entries]) => [month, [...entries.values()]]));
     draft.months = Object.keys(draft.monthEntries).sort();
