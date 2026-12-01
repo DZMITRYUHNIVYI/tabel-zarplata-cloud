@@ -1478,7 +1478,15 @@
     .review-comparison:has(.review-source[hidden]) { grid-template-columns: minmax(0, 1fr); }
     .review-source { position: sticky; top: 12px; min-width: 0; }
     .review-source-viewport { height: min(74vh, 850px); overflow: auto; background: #e8eeed; border: 1px solid var(--line); }
-    .review-source-viewport img { display: block; width: 100%; max-width: none; }
+    .review-source-image-stage { position: relative; width: 100%; }
+    .review-source-image-stage img { display: block; width: 100%; max-width: none; }
+    .review-source-image-stage[data-rotated] { overflow: hidden; }
+    .review-source-image-stage[data-rotated] img {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%) rotate(var(--review-image-angle));
+    }
     .review-source-viewport iframe { display: block; width: 100%; height: 100%; border: 0; }
     .review-fields { min-width: 0; }
     #reviewHoursEditor .hours-input { min-height: 36px; font-size: 15px; cursor: text; }
@@ -3327,10 +3335,12 @@
         fields.className = 'review-fields';
         fields.append(...body.childNodes);
         body.classList.add('review-comparison');
-        body.innerHTML = `<aside class="review-source" id="reviewSource"><div class="toolbar" style="justify-content:flex-start;margin-bottom:8px">${imageSource ? '<button type="button" data-review-zoom aria-pressed="false">Увеличить</button>' : ''}${externalSource}</div><div class="review-source-viewport">${imageSource
-          ? `<img src="${sourceUrl}" alt="Оригинал табеля" id="reviewSourceImage">`
+        body.innerHTML = `<aside class="review-source" id="reviewSource"><div class="toolbar" style="justify-content:flex-start;margin-bottom:8px">${imageSource ? '<button type="button" class="icon" data-review-rotate="-90" title="Повернуть влево" aria-label="Повернуть влево">↶</button><button type="button" class="icon" data-review-rotate="90" title="Повернуть вправо" aria-label="Повернуть вправо">↷</button><button type="button" data-review-zoom aria-pressed="false">Увеличить</button>' : ''}${externalSource}</div><div class="review-source-viewport">${imageSource
+          ? `<div class="review-source-image-stage" id="reviewSourceImageStage"><img src="${sourceUrl}" alt="Оригинал табеля" id="reviewSourceImage"></div>`
           : `<iframe src="${sourceUrl}?preview=pdf" title="Оригинал табеля PDF"></iframe>`}</div></aside>`;
         body.append(fields);
+        const image = byId('reviewSourceImage');
+        image?.addEventListener('load', updateReviewSourceImage, { once: true });
       }
       if (isTimesheet) {
         renderReviewHours();
@@ -3370,6 +3380,18 @@
       }
       renderInboxReview();
       byId('inboxReviewPanel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+    function updateReviewSourceImage() {
+      const image = byId('reviewSourceImage');
+      const stage = byId('reviewSourceImageStage');
+      if (!image?.naturalWidth || !image.naturalHeight || !stage) return;
+      const angle = Number(stage.dataset.angle || 0);
+      const sideways = angle % 180 !== 0;
+      const ratio = image.naturalWidth / image.naturalHeight;
+      stage.toggleAttribute('data-rotated', angle !== 0);
+      stage.style.aspectRatio = String(sideways ? 1 / ratio : ratio);
+      stage.style.setProperty('--review-image-angle', angle + 'deg');
+      image.style.width = (sideways ? ratio * 100 : 100) + '%';
     }
     function renderMandateReview(item, target) {
       const draft = item.ai || {};
@@ -5022,10 +5044,16 @@ ${worksheets}
         toggle.setAttribute('aria-expanded', String(!source.hidden));
         toggle.textContent = source.hidden ? 'Показать источник' : 'Скрыть источник';
       }
+      const rotation = event.target.closest('[data-review-rotate]');
+      if (rotation) {
+        const stage = byId('reviewSourceImageStage');
+        stage.dataset.angle = String((Number(stage.dataset.angle || 0) + Number(rotation.dataset.reviewRotate) + 360) % 360);
+        updateReviewSourceImage();
+      }
       const zoom = event.target.closest('[data-review-zoom]');
       if (zoom) {
         const enlarged = zoom.getAttribute('aria-pressed') !== 'true';
-        byId('reviewSourceImage').style.width = enlarged ? '180%' : '100%';
+        byId('reviewSourceImageStage').style.width = enlarged ? '180%' : '100%';
         zoom.setAttribute('aria-pressed', String(enlarged));
         zoom.textContent = enlarged ? 'Уместить' : 'Увеличить';
       }
