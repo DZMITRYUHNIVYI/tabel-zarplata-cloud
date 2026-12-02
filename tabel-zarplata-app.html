@@ -2963,9 +2963,9 @@
         }).join('');
         const rowHours = entry.hours.reduce((sum, h) => sum + num(h), 0);
         const payroll = rowHours * num(person?.rate);
-        const mobileSummary = mobile ? ` · ${trimNumber(rowHours, 2, true)} ч` : '';
+        const mobileSummary = mobile ? `<span class="person-rate muted">${trimNumber(rowHours, 2, true)} ч</span>` : '';
         const resultCells = mobile ? '' : `<td class="num row-total-hours" data-row="${rowIndex}">${rowHours.toFixed(2)}</td><td class="num row-total-payroll" data-row="${rowIndex}">${money(payroll, person?.currency)}</td>`;
-        return `<tr><td title="${escapeHtml(person?.name || '')}">${entityButton('person', person?.id, person?.name || '')}<span class="person-rate muted">${money(person?.rate, person?.currency)} / час${mobileSummary}</span></td>${hoursCells}${resultCells}</tr>`;
+        return `<tr><td title="${escapeHtml(person?.name || '')}">${entityButton('person', person?.id, person?.name || '')}${mobileSummary}</td>${hoursCells}${resultCells}</tr>`;
       }).join('');
       const colgroup = `<colgroup><col class="person-col">${dayLabels.map(() => '<col class="day-col">').join('')}${mobile ? '' : '<col class="total-col"><col class="total-col">'}</colgroup>`;
       const weekBands = mobile
