@@ -1474,7 +1474,7 @@
       #inboxTable button, #inboxTable .button { min-height: 40px; white-space: normal; }
       #inboxTable .row-actions { justify-content: flex-start; }
     }
-    .review-comparison { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 14px; align-items: start; }
+    .review-comparison { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 14px; align-items: start; }
     .review-comparison:has(.review-source[hidden]) { grid-template-columns: minmax(0, 1fr); }
     .review-source { position: sticky; top: 12px; min-width: 0; }
     .review-source-viewport { height: min(74vh, 850px); overflow: auto; background: #e8eeed; border: 1px solid var(--line); }
@@ -1492,44 +1492,25 @@
     .review-fields { min-width: 0; }
     #reviewHoursEditor .hours-input { min-height: 36px; font-size: 15px; cursor: text; }
     #reviewHoursEditor .review-selected { outline: 2px solid #176b87; outline-offset: -2px; }
-    #reviewHoursEditor .review-days-wrap { overflow: visible; }
-    .review-days-wrap table, .review-days-wrap tbody { display: block; min-width: 0; width: 100%; }
-    .review-days-wrap thead { display: none; }
-    .review-days-wrap tr { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; padding: 6px; border-bottom: 1px solid var(--line); }
-    .review-days-wrap td { min-width: 0; padding: 0; border: 0; white-space: normal; }
-    .review-days-wrap td:first-child { grid-column: 1 / -2; min-width: 0; }
-    .review-days-wrap td:first-child select { min-width: 0 !important; }
-    .review-days-wrap td:last-child, .review-days-wrap td[colspan] { grid-column: 1 / -1; }
-    .review-days-wrap td[data-day-label="1"] { grid-column-start: 1; }
-    .review-days-wrap td[data-day-label]::before { content: attr(data-day-label); display: block; text-align: center; font-size: 11px; color: var(--muted); }
-    .review-days-wrap td[data-day-label] input { width: 100%; min-width: 0; padding-inline: 5px; }
-    .review-days-wrap [data-review-row-total]::after { content: ' ч'; }
-    .review-days-wrap td.week-inline { grid-column: 1 / -1; color: #155e66; background: #e4f1ef; text-align: left; padding: 2px 6px; font-size: 11px; font-weight: 700; }
-    #reviewHoursEditor .review-days-wrap .hours-input { min-height: 27px; font-size: 12px; }
+    #reviewHoursEditor .review-days-wrap { overflow-x: auto; }
+    .review-days-wrap table { width: 100%; min-width: 720px; table-layout: fixed; font-size: 11px; }
+    .review-days-wrap td, .review-days-wrap th { padding: 1px; border-bottom: 1px solid var(--line); }
+    .review-days-wrap .review-week-head th { background: #dcebe6; color: #23483e; }
+    .review-days-wrap .review-week-head th:first-child { width: 135px; }
+    .review-days-wrap .review-week-head th:nth-last-child(2) { width: 42px; }
+    .review-days-wrap .review-week-head th:last-child { width: 26px; }
+    .review-days-wrap th { text-align: center; }
+    .review-days-wrap .week-inline { display: none; }
+    #reviewHoursEditor .review-days-wrap .hours-input { min-height: 24px; min-width: 0; width: 100%; font-size: 10px; padding: 1px; }
+    .review-days-wrap [data-review-person] { width: 100%; min-width: 0; min-height: 24px; font-size: 11px; padding: 1px; }
+    .review-days-wrap td button { min-height: 22px; padding: 0 3px; font-size: 10px; }
+    .review-days-wrap [data-review-person-search] { display: none; }
+    .review-days-wrap td:focus-within [data-review-person-search] { display: block; min-height: 24px; width: 100%; padding: 1px 3px; }
     .review-days-wrap input.weekend-hour, #hoursTable .weekend-cell input.hours-input { background: #fbeddb; }
-    .review-days-wrap [data-review-person-search] { min-height: 28px; padding-block: 3px; }
-    #reviewHoursEditor { container-type: inline-size; }
     .review-roster-picker { margin: 8px 0 16px; }
     .review-roster-picker summary { cursor: pointer; font-weight: 700; margin-bottom: 6px; }
     .review-roster-picker .check-list { max-height: 180px; margin: 6px 0; }
     .review-roster-picker label[hidden] { display: none; }
-    @container (min-width: 720px) {
-      .review-days-wrap table { display: table; table-layout: fixed; font-size: 11px; }
-      .review-days-wrap tbody { display: table-row-group; }
-      .review-days-wrap thead { display: table-header-group; }
-      .review-days-wrap tr { display: table-row; }
-      .review-days-wrap td, .review-days-wrap th { padding: 1px; border-bottom: 1px solid var(--line); }
-      .review-days-wrap th:first-child { width: 120px; }
-      .review-days-wrap .review-week-head th:nth-child(2) { width: 34px; }
-      .review-days-wrap .review-week-head th:last-child { width: 30px; }
-      .review-days-wrap th { text-align: center; }
-      .review-days-wrap .week-inline, .review-days-wrap td[data-day-label]::before { display: none; }
-      #reviewHoursEditor .review-days-wrap .hours-input { min-height: 24px; font-size: 10px; padding: 1px; }
-      .review-days-wrap select { min-height: 24px; font-size: 10px; padding: 1px; }
-      .review-days-wrap td button { min-height: 23px; padding: 0 3px; font-size: 10px; }
-      .review-days-wrap [data-review-person-search] { display: none; }
-      .review-days-wrap td:focus-within [data-review-person-search] { display: block; width: 100%; }
-    }
     #sheetWorkspace #hoursTable { min-width: 0; width: 100%; }
     #sheetWorkspace .hours-grid-wrap { max-height: none; min-height: 0; overflow: visible; }
     #sheetWorkspace #hoursTable col.person-col { width: 118px; }
@@ -3591,16 +3572,15 @@
       const sections = Object.keys(reviewMonthEntries).sort().map(month => {
         const count = monthDayCount(month);
         const weekRanges = monthWeekRanges(month);
-        const weeks = new Map(weekRanges.map(range => [range.start, range.weekNumber]));
         const present = new Set(reviewMonthEntries[month].map(row => row.personId));
         const bulkPicker = `<details class="review-roster-picker" data-roster-month="${escapeHtml(month)}"><summary>Добавить сотрудников</summary><input type="search" data-review-roster-search aria-label="Поиск сотрудников" placeholder="Поиск по имени или фамилии"><div class="check-list">${roster.filter(person => !present.has(person.id)).map(person =>
           `<label class="check-row"><input type="checkbox" value="${escapeHtml(person.id)}"> ${escapeHtml(person.name)}</label>`).join('') || '<span>Все сотрудники уже добавлены</span>'}</div><button type="button" class="good" data-add-review-roster>Добавить выбранных</button></details>`;
         const rows = reviewMonthEntries[month].map((entry, index) => {
           const choices = peopleAlphabetically().map(person => `<option value="${escapeHtml(person.id)}" ${person.id === entry.personId ? 'selected' : ''}>${escapeHtml(person.name)}</option>`).join('');
-          const cells = Array.from({ length: count }, (_, day) => `${weeks.has(day) ? `<td class="week-inline">${weeks.get(day)} неделя</td>` : ''}<td data-day-label="${day + 1}" class="num ${isWeekendDay(month, day) ? 'weekend-cell' : ''}"><input ${hourField(entry.hours?.[day], index, day, isWeekendDay(month, day) ? 'weekend-hour' : '')} data-review-day="${day}" ${entry.attendancePendingDays?.includes(day + 1) ? 'data-attendance-pending placeholder="×"' : ''}></td>`).join('');
-          return `<tr data-review-row data-month="${escapeHtml(month)}" data-row="${index}"><td><input type="search" data-review-person-search aria-label="Поиск сотрудника" placeholder="Поиск сотрудника"><select data-review-person aria-label="Сотрудник" style="min-width:180px"><option value="">Выберите сотрудника</option>${choices}</select>${entry.sourceName ? `<small style="display:block;white-space:normal">${escapeHtml(entry.sourceName)}</small>` : ''}<button type="button" data-select-review-row>Выделить строку</button></td><td class="num"><strong data-review-row-total></strong></td>${cells}<td><button type="button" onclick="removeReviewPerson('${escapeHtml(month)}',${index})" title="Убрать сотрудника" aria-label="Убрать сотрудника">×</button></td></tr>`;
+          const cells = Array.from({ length: count }, (_, day) => `<td data-day-label="${day + 1}" class="num ${isWeekendDay(month, day) ? 'weekend-cell' : ''}"><input ${hourField(entry.hours?.[day], index, day, isWeekendDay(month, day) ? 'weekend-hour' : '')} data-review-day="${day}" ${entry.attendancePendingDays?.includes(day + 1) ? 'data-attendance-pending placeholder="×"' : ''}></td>`).join('');
+          return `<tr data-review-row data-month="${escapeHtml(month)}" data-row="${index}"><td><input type="search" data-review-person-search aria-label="Поиск сотрудника" placeholder="Поиск сотрудника"><select data-review-person aria-label="Сотрудник"><option value="">Выберите сотрудника</option>${choices}</select>${entry.sourceName ? `<small style="display:block;white-space:normal">${escapeHtml(entry.sourceName)}</small>` : ''}<button type="button" data-select-review-row>Выделить строку</button></td>${cells}<td class="num"><strong data-review-row-total></strong></td><td><button type="button" onclick="removeReviewPerson('${escapeHtml(month)}',${index})" title="Убрать сотрудника" aria-label="Убрать сотрудника">×</button></td></tr>`;
         }).join('');
-        return `<h3>${escapeHtml(monthDisplay(month))} · <span data-review-month-total="${escapeHtml(month)}"></span></h3><div class="table-wrap review-days-wrap"><table><thead><tr class="review-week-head"><th rowspan="2">Сотрудник</th><th rowspan="2">Часы</th>${weekRanges.map(range => `<th colspan="${range.end - range.start + 1}" title="${escapeHtml(range.label)}">${range.weekNumber}</th>`).join('')}<th rowspan="2"></th></tr><tr>${Array.from({ length: count }, (_, i) => `<th>${i + 1}</th>`).join('')}</tr></thead><tbody>${rows || `<tr><td colspan="${count + 3}">Сотрудники не добавлены</td></tr>`}</tbody></table></div>${bulkPicker}`;
+        return `<h3>${escapeHtml(monthDisplay(month))} · <span data-review-month-total="${escapeHtml(month)}"></span></h3><div class="table-wrap review-days-wrap"><table><thead><tr class="review-week-head"><th rowspan="2">Сотрудник</th>${weekRanges.map(range => `<th colspan="${range.end - range.start + 1}" title="${escapeHtml(range.label)}">${range.weekNumber}</th>`).join('')}<th rowspan="2">Итого</th><th rowspan="2"></th></tr><tr>${Array.from({ length: count }, (_, i) => `<th class="${isWeekendDay(month, i) ? 'weekend-cell' : ''}">${i + 1}</th>`).join('')}</tr></thead><tbody>${rows || `<tr><td colspan="${count + 3}">Сотрудники не добавлены</td></tr>`}</tbody></table></div>${bulkPicker}`;
       }).join('');
       const attendance = Object.values(reviewMonthEntries).flat().some(row => row.attendancePendingDays?.length)
         ? '<div class="toolbar" style="justify-content:flex-start"><input id="reviewAttendanceHours" inputmode="decimal" aria-label="Часов за отмеченный день" placeholder="Часов за день" style="max-width:150px"><button type="button" data-fill-review-attendance>Заполнить пустые отметки</button></div>' : '';
