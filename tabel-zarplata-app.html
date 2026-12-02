@@ -1445,6 +1445,7 @@
     #inboxTable tbody tr:nth-child(even) { background: #f5f8f7; }
     #inboxTable tbody tr:hover { background: #edf5f1; }
     #inboxTable [data-inbox-review] { background: #e0f2e9; color: #164a37; border-color: #b6d8c8; }
+    #inbox .table-wrap:has(> #inboxTable):has(+ #inboxReviewPanel > .panel) { display: none; }
     #inbox :focus-visible, #timesheets :focus-visible {
       outline: 2px solid #1c6c9d;
       outline-offset: 2px;
@@ -3473,7 +3474,7 @@
         }
       }
       renderInboxReview();
-      byId('inboxReviewPanel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      byId('inboxReviewPanel')?.scrollIntoView({ behavior: 'instant', block: 'start' });
     }
     function updateReviewSourceImage() {
       const image = byId('reviewSourceImage');
@@ -3513,8 +3514,12 @@
       render();
     }
     function closeTelegramReview() {
+      const id = activeInboxReviewId;
       activeInboxReviewId = null;
       renderInboxReview();
+      const button = byId('inboxTable')?.querySelector(`[data-inbox-review="${CSS.escape(id || '')}"]`);
+      button?.focus({ preventScroll: true });
+      button?.scrollIntoView({ behavior: 'instant', block: 'nearest' });
     }
     function collectReviewHours(allowUnassigned = false) {
       const editor = byId('reviewHoursEditor');
@@ -5186,6 +5191,10 @@ ${worksheets}
       const anchor = extend && table === editor.reviewAnchor?.closest('table') ? editor.reviewAnchor : (extend ? start : end);
       editor.reviewAnchor = anchor;
       editor.querySelectorAll('.review-selected').forEach(cell => cell.classList.remove('review-selected'));
+      if (anchor === end) {
+        end.classList.add('review-selected');
+        return;
+      }
       const inRange = (value, a, b) => value >= Math.min(a, b) && value <= Math.max(a, b);
       table.querySelectorAll('[data-review-day]').forEach(cell => {
         if (inRange(+cell.dataset.row, +anchor.dataset.row, +end.dataset.row) &&
