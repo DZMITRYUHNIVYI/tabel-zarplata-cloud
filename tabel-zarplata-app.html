@@ -1664,6 +1664,15 @@
               <div class="wide"><button class="primary" id="addPersonBtn">Сохранить сотрудника</button></div>
               <div class="wide"><label>Добавить сотрудников списком</label><textarea id="bulkPeopleInput" placeholder="ИМЯ; СТАВКА; ЮР.ЛИЦО; СЧЕТ; ВЛАДЕЛЕЦ СЧЕТА&#10;DZIAZHYNSKI MIKALAI;15;ZGROUP;72102038020000120203130663&#10;BIAHEBA IVAN;13;HOLZPOL;06102052420000240206401287"></textarea></div>
               <div class="wide"><button id="addBulkPeopleBtn">Добавить список</button></div>
+              <details class="wide">
+                <summary>Кадровые назначения списком</summary>
+                <label for="hrEntity">Текущее юрлицо</label><select id="hrEntity"></select>
+                <label for="hrEffective">Дата перехода</label><input id="hrEffective" type="date">
+                <label for="hrNames">ФИО, по одному на строку</label><textarea id="hrNames"></textarea>
+                <button type="button" id="hrPreview">Сверить список</button>
+                <button type="button" id="hrApply" disabled>Применить совпадения</button>
+                <pre id="hrResult" style="white-space:pre-wrap" aria-live="polite"></pre>
+              </details>
             </div>
           </div>
         </div>
@@ -2436,7 +2445,7 @@
       const filter = (byId('peopleFilter')?.value || '').trim().toLowerCase();
       const filteredPeople = state.people.filter(person => {
         const lastProject = lastProjectForPerson(person.id);
-        return !filter || [person.name, person.legalEntity, person.bankAccount, accountOwnerName(person), lastProject].join(' ').toLowerCase().includes(filter);
+        return !filter || [person.name, person.legalEntity, currentHrAssignment(person)?.entity, person.bankAccount, accountOwnerName(person), lastProject].join(' ').toLowerCase().includes(filter);
       });
       byId('peopleTable').innerHTML = table(['Имя', 'Юр. лицо', 'Последний объект', 'Ставка', 'Счет', 'Владелец', 'Часы', 'Начислено', ''], filteredPeople.map(person => {
         const totals = payrollRows().filter(row => row.personId === person.id).reduce((acc, row) => {
@@ -2445,9 +2454,10 @@
           return acc;
         }, { hours: 0, payroll: 0 });
         const lastProject = lastProjectForPerson(person.id);
+        const hr = currentHrAssignment(person);
         return [
           `<input class="inline-input name" data-person-field="name" data-person-id="${person.id}" value="${escapeHtml(person.name)}">`,
-          `<select class="inline-input" data-person-field="legalEntity" data-person-id="${person.id}">${legalEntities.map(entity => `<option value="${escapeHtml(entity)}" ${entity === person.legalEntity ? 'selected' : ''}>${escapeHtml(entity)}</option>`).join('')}</select>`,
+          `<select class="inline-input" data-person-field="legalEntity" data-person-id="${person.id}">${legalEntities.map(entity => `<option value="${escapeHtml(entity)}" ${entity === person.legalEntity ? 'selected' : ''}>${escapeHtml(entity)}</option>`).join('')}</select>${hr ? `<div class="small">По кадрам: ${escapeHtml(hr.entity)} · с ${escapeHtml(hr.effective)}</div>` : ''}`,
           escapeHtml(lastProject || 'Нет часов'),
           `<input class="inline-input" type="number" step="0.01" data-person-field="rate" data-person-id="${person.id}" value="${num(person.rate)}">`,
           `<input class="inline-input account" data-person-field="bankAccount" data-person-id="${person.id}" value="${escapeHtml(person.bankAccount || '')}">`,
@@ -4161,6 +4171,60 @@
     function normalizedPersonName(value) {
       return String(value || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('ru-RU');
     }
+    function currentHrAssignment(person) {
+      return (person.hrAssignments || []).filter(item => item.effective <= today())
+        .sort((a, b) => b.effective.localeCompare(a.effective))[0];
+    }
+    function hrNameKey(value) {
+      return String(value || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+        .match(/[\p{L}\p{N}]+/gu)?.sort().join(' ') || '';
+    }
+    function planHrAssignments(people, text) {
+      const byName = new Map();
+      people.forEach(person => {
+        const key = hrNameKey(person.name);
+        if (!byName.has(key)) byName.set(key, []);
+        byName.get(key).push(person);
+      });
+      const matches = [];
+      const unresolved = [];
+      const seen = new Set();
+      const names = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+      const counts = new Map();
+      for (const name of names) {
+        const key = hrNameKey(name);
+        counts.set(key, (counts.get(key) || 0) + 1);
+      }
+      for (const name of names) {
+        const key = hrNameKey(name);
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        const candidates = byName.get(key) || [];
+        if (counts.get(key) === 1 && candidates.length === 1) matches.push(candidates[0]);
+        else unresolved.push(name);
+      }
+      return { matches, unresolved };
+    }
+    function reviewHrAssignments(apply = false) {
+      const entity = byId('hrEntity').value;
+      const effective = byId('hrEffective').value;
+      const result = byId('hrResult');
+      const { matches, unresolved } = planHrAssignments(state.people, byId('hrNames').value);
+      const valid = legalEntities.includes(entity) && /^\d{4}-\d{2}-\d{2}$/.test(effective) && matches.length > 0;
+      byId('hrApply').disabled = !valid;
+      const summary = [
+        `Совпадения: ${matches.length}`, ...matches.map(person => person.name),
+        `Требуют проверки: ${unresolved.length}`, ...unresolved
+      ].join('\n');
+      result.textContent = summary;
+      if (!apply || !valid || !confirm(`Назначить ${entity} с ${effective}? Сотрудников: ${matches.length}. Зарплатное юрлицо останется прежним.`)) return;
+      for (const person of matches) {
+        person.hrAssignments = [...(person.hrAssignments || []).filter(item => item.effective !== effective), { effective, entity }];
+      }
+      render();
+      result.textContent = 'Применено.\n' + summary;
+      byId('hrApply').disabled = true;
+    }
     function addPerson() {
       const name = byId('personName').value.trim();
       if (!name) return alert('Введите имя сотрудника');
@@ -5291,6 +5355,13 @@ ${worksheets}
     byId('exportCurrentSheetBtn').addEventListener('click', exportCurrentTimesheetExcel);
     byId('exportPeopleByProjectBtn').addEventListener('click', exportPeopleByProjectExcel);
     byId('exportActiveRosterBtn').addEventListener('click', exportActiveRosterExcel);
+    byId('hrEntity').replaceChildren(...legalEntities.map(entity => new Option(entity, entity)));
+    byId('hrEffective').value = today();
+    for (const id of ['hrNames', 'hrEntity', 'hrEffective']) {
+      byId(id).addEventListener('input', () => { byId('hrApply').disabled = true; byId('hrResult').textContent = ''; });
+    }
+    byId('hrPreview').addEventListener('click', () => reviewHrAssignments());
+    byId('hrApply').addEventListener('click', () => reviewHrAssignments(true));
     byId('deleteSheetBtn').addEventListener('click', deleteSheet);
     byId('copyPrevWeekBtn').addEventListener('click', copyPrevWeek);
     byId('hoursTable').addEventListener('keydown', handleHourKey, true);
