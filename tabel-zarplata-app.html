@@ -3265,7 +3265,8 @@
           ? `<div class="row-actions"><select id="telegram-chat-${item.id}"><option value="timesheet">Табели</option><option value="salary_advance">Личные авансы</option><option value="company_funds">Рабочие деньги и чеки</option><option value="compensation">Компенсации</option><option value="mandate">Мандаты</option><option value="russo">Руссо: выплаты</option><option value="approval">Подтверждения</option></select><button class="good" onclick="configureTelegramChat('${item.id}')">Назначить чат</button></div>`
           : '';
         const canProcess = !item.retryAt && !item.autoApplied && (['received', 'failed', 'history_imported'].includes(item.status) || (item.kind === 'timesheet' && item.status === 'needs_review')) && !['unconfigured', 'russo', 'approval'].includes(item.kind);
-        const reviewButton = item.status === 'needs_review' || (item.kind === 'timesheet' && item.status === 'failed')
+        const reviewButton = item.status === 'needs_review' || (item.kind === 'timesheet' &&
+          (item.status === 'failed' || (item.status === 'received' && item.retryAt)))
           ? `<button data-inbox-review="${escapeHtml(item.id)}">Проверить</button>`
           : item.kind === 'timesheet' && item.status === 'applied' ? `<button data-inbox-review="${escapeHtml(item.id)}">Открыть проверку</button>` : '';
         const failedMandateSource = ((item.kind === 'mandate' && item.status === 'failed') || item.status === 'history_imported') && item.source?.localFile ? `<a class="button" target="_blank" rel="noopener" href="${CLOUD_API.replace(/\/api\/state$/, '')}/api/telegram/source/${encodeURIComponent(item.id)}">Открыть оригинал</a>` : '';
@@ -3594,6 +3595,8 @@
         : Boolean(draft.personId && draft.amount > 0 && (item.kind !== 'company_funds' || ['company_advance', 'receipt'].includes(draft.documentType)));
       item.status = canUse ? 'ready' : 'needs_review';
       delete item.error;
+      delete item.retryAt;
+      delete item.retryCount;
       saveState();
       if (item.kind === 'timesheet' && canUse) {
         applyTelegramIncoming(id);
