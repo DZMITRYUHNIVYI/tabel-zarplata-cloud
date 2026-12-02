@@ -4259,12 +4259,58 @@
     function entityButton(kind, id, name) {
       return id ? `<button type="button" class="entity-link" data-detail-kind="${kind}" data-detail-id="${escapeHtml(id)}">${escapeHtml(name)}</button>` : escapeHtml(name);
     }
+    function employeeDocumentGroups(personId) {
+      const groups = new Map();
+      const inbox = new Map((state.telegram?.inbox || []).map(item => [item.id, item]));
+      const origin = CLOUD_API.replace(/\/api\/state$/, '');
+      const add = (date, key, type, title, action = '') => {
+        const month = /^\d{4}-(0[1-9]|1[0-2])(?:-|$)/.test(date || '') ? date.slice(0, 7) : '';
+        const group = groups.get(month) || new Map();
+        if (!group.has(key)) group.set(key, [escapeHtml(type), title, action]);
+        groups.set(month, group);
+      };
+      const originalLink = item => item?.source?.localFile
+        ? `<a class="button" target="_blank" rel="noopener" href="${origin}/api/telegram/source/${encodeURIComponent(item.id)}">Открыть оригинал</a>` : '';
+      for (const sheet of state.timesheets) {
+        if (!sheet.entries?.some(row => row.personId === personId && row.hours?.some(hours => num(hours) > 0))) continue;
+        const month = sheetMonth(sheet);
+        add(month, 'sheet:' + sheet.id, 'Табель', entityButton('project', sheet.projectId, getProject(sheet.projectId)?.name || 'Без объекта'),
+          `<button type="button" data-detail-sheet="${escapeHtml(sheet.id)}">Открыть табель</button>`);
+        for (const id of new Set([sheet.sourceIncomingId, ...(sheet.sourceIncomingIds || [])].filter(Boolean))) {
+          const item = inbox.get(id);
+          const ai = item?.ai;
+          const entries = ai?.monthEntries?.[month] || (ai?.month === month ? ai.entries : []);
+          if (!item?.source?.localFile || !entries?.some(row => row.personId === personId)) continue;
+          add(month, 'source:' + id, 'Источник табеля', escapeHtml(item.source.fileName || 'Документ Telegram'), originalLink(item));
+        }
+      }
+      const records = [
+        ...state.mandates.map(item => [item, item.violation || item.createdAt, 'Мандат', item.number]),
+        ...state.advances.map(item => [item, item.date, 'Аванс', item.notes]),
+        ...state.expenses.map(item => [item, item.date, item.paymentSource === 'employee' ? 'Компенсация' : 'Расход', item.notes]),
+      ];
+      for (const [item, date, type, title] of records) {
+        if (item.personId !== personId) continue;
+        const original = inbox.get(item.sourceIncomingId);
+        add(date, type + ':' + item.id, type, escapeHtml(title || original?.source?.fileName || type), originalLink(original));
+      }
+      return [...groups].sort(([a], [b]) => b.localeCompare(a));
+    }
     function showEntityDetails(kind, id) {
       const projectMode = kind === 'project';
       const entity = projectMode ? getProject(id) : getPerson(id);
       if (!entity) return;
       const dialog = byId('entityDetails');
       byId('entityTitle').textContent = entity.name;
+      if (!projectMode) {
+        const groups = employeeDocumentGroups(id);
+        byId('entityContents').innerHTML = '<h3>Документы</h3>' + (groups.map(([month, rows]) =>
+          `<h4>${month ? escapeHtml(monthDisplay(month)) : 'Без даты'}</h4><div class="table-wrap"><table>${table(['Тип', 'Документ', ''], [...rows.values()], '')}</table></div>`).join('')
+          || '<div class="empty">Документы не найдены</div>');
+        if (!dialog.open) dialog.showModal();
+        byId('entityContents').scrollTop = 0;
+        return;
+      }
       const rows = state.timesheets.filter(sheet => projectMode ? sheet.projectId === id : sheet.entries.some(row => row.personId === id && row.hours.some(value => num(value) > 0)))
         .sort((a, b) => sheetMonth(b).localeCompare(sheetMonth(a)))
         .map(sheet => {
