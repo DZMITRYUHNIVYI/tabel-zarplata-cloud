@@ -1496,7 +1496,7 @@
     #reviewHoursEditor .review-days-wrap { overflow: visible; }
     .review-days-wrap table, .review-days-wrap tbody { display: block; min-width: 0; width: 100%; }
     .review-days-wrap thead { display: none; }
-    .review-days-wrap tr { display: grid; grid-template-columns: repeat(auto-fit, minmax(52px, 1fr)); gap: 5px; padding: 8px; border-bottom: 1px solid var(--line); }
+    .review-days-wrap tr { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; padding: 6px; border-bottom: 1px solid var(--line); }
     .review-days-wrap td { min-width: 0; padding: 0; border: 0; white-space: normal; }
     .review-days-wrap td:first-child { grid-column: 1 / -2; min-width: 0; }
     .review-days-wrap td:first-child select { min-width: 0 !important; }
@@ -1505,6 +1505,27 @@
     .review-days-wrap td[data-day-label]::before { content: attr(data-day-label); display: block; text-align: center; font-size: 11px; color: var(--muted); }
     .review-days-wrap td[data-day-label] input { width: 100%; min-width: 0; padding-inline: 5px; }
     .review-days-wrap [data-review-row-total]::after { content: ' ч'; }
+    .review-days-wrap td.week-inline { grid-column: 1 / -1; color: #155e66; background: #e4f1ef; text-align: left; padding: 2px 6px; font-size: 11px; font-weight: 700; }
+    #reviewHoursEditor .review-days-wrap .hours-input { min-height: 27px; font-size: 12px; }
+    .review-days-wrap input.weekend-hour, #hoursTable .weekend-cell input.hours-input { background: #fbeddb; }
+    .review-days-wrap [data-review-person-search] { min-height: 28px; padding-block: 3px; }
+    #sheetWorkspace #hoursTable { min-width: 0; width: 100%; }
+    #sheetWorkspace #hoursTable col.day-col { width: auto; }
+    #sheetWorkspace #hoursTable th, #sheetWorkspace #hoursTable td { padding-inline: 1px; }
+    #sheetWorkspace #hoursTable .hours-input { min-width: 0; width: 100%; padding-inline: 1px; font-size: 10px; }
+    #sheetWorkspace #hoursTable .week-label-row th { white-space: normal; font-size: 10px; }
+    #hoursTable .week-inline { display: none; }
+    #sheetWorkspace #mobileWeekNav { display: none; }
+    @media (max-width: 700px) {
+      #sheetWorkspace #hoursTable, #sheetWorkspace #hoursTable tbody { display: block; }
+      #sheetWorkspace #hoursTable colgroup, #sheetWorkspace #hoursTable thead, #sheetWorkspace #hoursTable tfoot { display: none; }
+      #sheetWorkspace #hoursTable tbody tr { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; padding: 5px; }
+      #sheetWorkspace #hoursTable tbody td { min-width: 0; border: 0; }
+      #sheetWorkspace #hoursTable tbody td:first-child, #hoursTable .week-inline { grid-column: 1 / -1; position: static; }
+      #hoursTable .week-inline { display: block; color: #155e66; background: #e4f1ef; font-size: 11px; }
+      #hoursTable td[data-day-label]::before { content: attr(data-day-label); display: block; text-align: center; font-size: 10px; }
+      #sheetWorkspace #hoursTable .hours-input { min-height: 30px; font-size: 12px; }
+    }
     @media (max-width: 850px) {
       .review-comparison { grid-template-columns: minmax(0, 1fr); }
       .review-source { position: static; }
@@ -2909,7 +2930,8 @@
       const month = sheetMonth(sheet);
       const allDayLabels = monthDayLabels(month);
       const visibleRange = visibleTimesheetRange(month);
-      const visibleIndexes = Array.from({ length: visibleRange.end - visibleRange.start + 1 }, (_, offset) => visibleRange.start + offset);
+      const visibleIndexes = allDayLabels.map((_, index) => index);
+      const weeksByStart = new Map(visibleRange.ranges.map(range => [range.start, range.weekNumber]));
       const dayLabels = visibleIndexes.map(index => allDayLabels[index]);
       const mobile = isMobileLayout();
       byId('mobileWeekLabel').textContent = mobile ? visibleRange.label : '';
@@ -2920,7 +2942,8 @@
         const rowIndex = sheet.entries.indexOf(entry);
         const hoursCells = visibleIndexes.map(index => {
           const value = num(entry.hours[index]);
-          return `<td class="num ${isWeekendDay(month, index) ? 'weekend-cell' : ''}"><input ${hourField(value, rowIndex, index)} data-sheet-id="${sheet.id}" data-person-id="${entry.personId}" oninput="updateHour('${sheet.id}','${entry.personId}',${index},this)"></td>`;
+          const week = mobile && weeksByStart.has(index) ? `<td class="week-inline">${weeksByStart.get(index)} неделя</td>` : '';
+          return `${week}<td data-day-label="${index + 1}" class="num ${isWeekendDay(month, index) ? 'weekend-cell' : ''}"><input ${hourField(value, rowIndex, index)} data-sheet-id="${sheet.id}" data-person-id="${entry.personId}" oninput="updateHour('${sheet.id}','${entry.personId}',${index},this)"></td>`;
         }).join('');
         const rowHours = entry.hours.reduce((sum, h) => sum + num(h), 0);
         const payroll = rowHours * num(person?.rate);
@@ -3529,12 +3552,13 @@
       const options = peopleAlphabetically().map(person => `<option value="${escapeHtml(person.id)}">${escapeHtml(person.name)}</option>`).join('');
       const sections = Object.keys(reviewMonthEntries).sort().map(month => {
         const count = monthDayCount(month);
+        const weeks = new Map(monthWeekRanges(month).map(range => [range.start, range.weekNumber]));
         const rows = reviewMonthEntries[month].map((entry, index) => {
           const choices = peopleAlphabetically().map(person => `<option value="${escapeHtml(person.id)}" ${person.id === entry.personId ? 'selected' : ''}>${escapeHtml(person.name)}</option>`).join('');
-          const cells = Array.from({ length: count }, (_, day) => `<td data-day-label="${day + 1}" class="num ${isWeekendDay(month, day) ? 'weekend-cell' : ''}"><input ${hourField(entry.hours?.[day], index, day)} data-review-day="${day}" ${entry.attendancePendingDays?.includes(day + 1) ? 'data-attendance-pending placeholder="×"' : ''}></td>`).join('');
-          return `<tr data-review-row data-month="${escapeHtml(month)}" data-row="${index}"><td><select data-review-person aria-label="Сотрудник" style="min-width:180px"><option value="">Выберите сотрудника</option>${choices}</select>${entry.sourceName ? `<small style="display:block;white-space:normal">${escapeHtml(entry.sourceName)}</small>` : ''}<button type="button" data-select-review-row>Выделить строку</button></td><td class="num"><strong data-review-row-total></strong></td>${cells}<td><button type="button" onclick="removeReviewPerson('${escapeHtml(month)}',${index})">Убрать</button></td></tr>`;
+          const cells = Array.from({ length: count }, (_, day) => `${weeks.has(day) ? `<td class="week-inline">${weeks.get(day)} неделя</td>` : ''}<td data-day-label="${day + 1}" class="num ${isWeekendDay(month, day) ? 'weekend-cell' : ''}"><input ${hourField(entry.hours?.[day], index, day, isWeekendDay(month, day) ? 'weekend-hour' : '')} data-review-day="${day}" ${entry.attendancePendingDays?.includes(day + 1) ? 'data-attendance-pending placeholder="×"' : ''}></td>`).join('');
+          return `<tr data-review-row data-month="${escapeHtml(month)}" data-row="${index}"><td><input type="search" data-review-person-search aria-label="Поиск сотрудника" placeholder="Поиск сотрудника"><select data-review-person aria-label="Сотрудник" style="min-width:180px"><option value="">Выберите сотрудника</option>${choices}</select>${entry.sourceName ? `<small style="display:block;white-space:normal">${escapeHtml(entry.sourceName)}</small>` : ''}<button type="button" data-select-review-row>Выделить строку</button></td><td class="num"><strong data-review-row-total></strong></td>${cells}<td><button type="button" onclick="removeReviewPerson('${escapeHtml(month)}',${index})">Убрать</button></td></tr>`;
         }).join('');
-        return `<h3>${escapeHtml(monthDisplay(month))} · <span data-review-month-total="${escapeHtml(month)}"></span></h3><div class="table-wrap review-days-wrap"><table><thead><tr><th>Сотрудник</th><th>Итого, ч</th>${Array.from({ length: count }, (_, i) => `<th>${i + 1}</th>`).join('')}<th></th></tr></thead><tbody>${rows || `<tr><td colspan="${count + 3}">Сотрудники не добавлены</td></tr>`}</tbody></table></div><div class="toolbar" style="justify-content:flex-start;margin:8px 0 16px"><select id="review-add-${escapeHtml(month)}" aria-label="Добавить сотрудника" style="max-width:300px"><option value="">Выберите сотрудника</option>${options}</select><button type="button" onclick="addReviewPerson('${escapeHtml(month)}')">Добавить сотрудника</button></div>`;
+        return `<h3>${escapeHtml(monthDisplay(month))} · <span data-review-month-total="${escapeHtml(month)}"></span></h3><div class="table-wrap review-days-wrap"><table><thead><tr><th>Сотрудник</th><th>Итого, ч</th>${Array.from({ length: count }, (_, i) => `<th>${i + 1}</th>`).join('')}<th></th></tr></thead><tbody>${rows || `<tr><td colspan="${count + 3}">Сотрудники не добавлены</td></tr>`}</tbody></table></div><div class="toolbar" style="justify-content:flex-start;margin:8px 0 16px"><input type="search" data-review-person-search aria-label="Поиск для добавления" placeholder="Поиск сотрудника" style="max-width:180px"><select id="review-add-${escapeHtml(month)}" aria-label="Добавить сотрудника" style="max-width:300px"><option value="">Выберите сотрудника</option>${options}</select><button type="button" onclick="addReviewPerson('${escapeHtml(month)}')">Добавить сотрудника</button></div>`;
       }).join('');
       const attendance = Object.values(reviewMonthEntries).flat().some(row => row.attendancePendingDays?.length)
         ? '<div class="toolbar" style="justify-content:flex-start"><input id="reviewAttendanceHours" inputmode="decimal" aria-label="Часов за отмеченный день" placeholder="Часов за день" style="max-width:150px"><button type="button" data-fill-review-attendance>Заполнить пустые отметки</button></div>' : '';
@@ -4645,9 +4669,9 @@
       const hours = Number(text);
       return hours <= 24 ? hours : null;
     }
-    function hourField(value, row, col) {
+    function hourField(value, row, col, extraClass = '') {
       const hours = parseHourCell(value) || 0;
-      return `class="hours-input ${hours ? 'filled-cell' : ''}" type="text" inputmode="decimal" value="${hours || ''}" data-row="${row}" data-col="${col}" aria-label="${col + 1} число"`;
+      return `class="hours-input ${hours ? 'filled-cell' : ''} ${extraClass}" type="text" inputmode="decimal" value="${hours || ''}" data-row="${row}" data-col="${col}" aria-label="${col + 1} число"`;
     }
     function markHourField(input, hours = parseHourCell(input.value)) {
       input.classList.toggle('filled-cell', hours > 0);
@@ -5200,6 +5224,13 @@ ${worksheets}
       if (event.target.matches?.('[data-review-day]')) handleHourKey(event);
     });
     document.addEventListener('input', event => {
+      if (event.target.matches?.('[data-review-person-search]')) {
+        const query = event.target.value.trim().toLocaleLowerCase('ru-RU');
+        const select = event.target.nextElementSibling;
+        for (const option of select.options) {
+          option.hidden = Boolean(option.value && !option.selected && !option.textContent.toLocaleLowerCase('ru-RU').includes(query));
+        }
+      }
       if (event.target.matches?.('[data-review-day]')) {
         markHourField(event.target);
         refreshReviewTotals();
