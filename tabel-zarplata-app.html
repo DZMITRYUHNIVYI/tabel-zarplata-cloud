@@ -1410,7 +1410,6 @@
         margin-bottom: 10px;
       }
       #timesheets .timesheet-head input { font-weight: 700; background: #f6faf9; }
-      #timesheets .table-wrap.compact { max-height: calc(100vh - 365px); min-height: 360px; }
       #hoursTable col.person-col { width: 150px; }
       #hoursTable col.day-col { width: 28px; }
       #hoursTable col.total-col { width: 72px; }
@@ -1510,7 +1509,7 @@
     .review-days-wrap input.weekend-hour, #hoursTable .weekend-cell input.hours-input { background: #fbeddb; }
     .review-days-wrap [data-review-person-search] { min-height: 28px; padding-block: 3px; }
     #sheetWorkspace #hoursTable { min-width: 0; width: 100%; }
-    #sheetWorkspace .hours-grid-wrap { max-height: none; overflow: visible; }
+    #sheetWorkspace .hours-grid-wrap { max-height: none; min-height: 0; overflow: visible; }
     #sheetWorkspace #hoursTable col.person-col { width: 118px; }
     #sheetWorkspace #hoursTable col.total-col { width: 58px; }
     #sheetWorkspace #hoursTable col.day-col { width: auto; }
@@ -1518,7 +1517,7 @@
     #sheetWorkspace #hoursTable .hours-input { min-height: 20px; min-width: 0; width: 100%; padding: 1px; font-size: 10px; }
     #sheetWorkspace #hoursTable .entity-link { min-height: 18px; font-size: 10px; white-space: normal; line-height: 1.15; }
     #sheetWorkspace #hoursTable .person-rate { font-size: 9px; line-height: 1.1; }
-    #sheetWorkspace #hoursTable .week-label-row th { white-space: normal; font-size: 10px; }
+    #sheetWorkspace #hoursTable .week-label-row th { white-space: nowrap; font-size: 10px; }
     #hoursTable .week-inline { display: none; }
     #sheetWorkspace #mobileWeekNav { display: none; }
     @media (max-width: 700px) {
@@ -2968,7 +2967,10 @@
       const colgroup = `<colgroup><col class="person-col">${dayLabels.map(() => '<col class="day-col">').join('')}${mobile ? '' : '<col class="total-col"><col class="total-col">'}</colgroup>`;
       const weekBands = mobile
         ? `<th colspan="${visibleIndexes.length}">${visibleRange.label}</th>`
-        : visibleRange.ranges.map(range => `<th colspan="${range.end - range.start + 1}" title="${range.fullStart} — ${range.fullEnd}">${range.label}</th>`).join('');
+        : visibleRange.ranges.map(range => {
+          const days = range.end - range.start + 1;
+          return `<th colspan="${days}" title="${escapeHtml(range.label)}" aria-label="${escapeHtml(range.label)}">${days < 4 ? range.weekNumber : range.weekNumber + ' неделя'}</th>`;
+        }).join('');
       const resultHeaders = mobile ? '' : '<th rowspan="2" class="num">Итого</th><th rowspan="2" class="num">Зарплата</th>';
       byId('hoursTable').innerHTML = `${colgroup}<thead><tr class="week-label-row"><th rowspan="2">Сотрудник</th>${weekBands}${resultHeaders}</tr><tr class="day-label-row">${dayLabels.map((d, position) => `<th class="num day-select-header ${isWeekendDay(month, visibleIndexes[position]) ? 'weekend-cell' : ''}" data-day-col="${visibleIndexes[position]}" title="Выделить день ${d}">${d}</th>`).join('')}</tr></thead><tbody>${rows}</tbody>${renderHoursFooter(sheet, project, mobile ? visibleIndexes : null)}`;
       hourSelection = null;
