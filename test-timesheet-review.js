@@ -42,7 +42,7 @@ test('review edits hours, adds an employee and refuses conflicting existing hour
     await page.locator('[data-inbox-review="review1"]').click();
     const first = page.locator('[data-review-row]').first();
     assert.ok(await page.locator('#reviewSourceImage').isVisible());
-    assert.equal(await page.locator('#inboxTable').isVisible(), false);
+    assert.ok(await page.locator('#inboxTable').isVisible());
     const firstCell = first.locator('[data-review-day="0"]');
     await firstCell.click();
     await page.keyboard.press('9');
