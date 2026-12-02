@@ -1736,6 +1736,10 @@
     </section>
     <section id="mandates" class="view">
       <div class="panel">
+        <div class="panel-head"><h2>Mandat Manager</h2><button type="button" class="primary" id="openMandatManager">Открыть Mandat Manager</button></div>
+        <iframe id="mandatManagerFrame" title="Mandat Manager" hidden style="width:100%;height:78vh;border:0"></iframe>
+      </div>
+      <div class="panel">
         <div class="panel-head">
           <h2>Мандаты</h2>
           <div class="dashboard-filters">
@@ -5279,6 +5283,17 @@ ${worksheets}
     byId('addInvoiceBtn').addEventListener('click', addInvoice);
     byId('addMandateBtn').addEventListener('click', addMandate);
     byId('mandateSearch').addEventListener('input', renderMandates);
+    byId('openMandatManager').addEventListener('click', () => {
+      const url = new URL('/mandat-manager/', CLOUD_API);
+      if (url.origin !== location.origin) {
+        window.open(url.href, '_blank', 'noopener');
+        return;
+      }
+      const frame = byId('mandatManagerFrame');
+      frame.hidden = !frame.hidden;
+      if (!frame.hidden && !frame.hasAttribute('src')) frame.src = url.href;
+      byId('openMandatManager').textContent = frame.hidden ? 'Открыть Mandat Manager' : 'Свернуть Mandat Manager';
+    });
     byId('mandateFilter').addEventListener('change', renderMandates);
     byId('mandateImportInput').addEventListener('change', event => {
       importMandatesCsv(event.target.files?.[0]);

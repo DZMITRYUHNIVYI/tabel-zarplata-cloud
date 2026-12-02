@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { createOwnerAuth } = require('./owner-auth');
 const { createViewerAccess, viewerTimesheets } = require('./viewer-access');
+const { createMandatBridge } = require('./mandat-bridge');
 const { createHash, randomUUID } = require('node:crypto');
 const { shouldKeepTelegramMessage } = require('./telegram-noise');
 const { expandSharedTimesheet } = require('./shared-timesheet');
@@ -29,6 +30,7 @@ const PUBLIC_BASE_URL = String(process.env.PUBLIC_BASE_URL || '').replace(/\/$/,
 const REQUIRE_OWNER_AUTH = process.env.REQUIRE_OWNER_AUTH === '1';
 const ownerAuth = createOwnerAuth({ passwordHash: process.env.OWNER_PASSWORD_HASH, secureCookie: process.env.OWNER_INSECURE_LOCAL_COOKIE !== '1' });
 const viewerAccess = createViewerAccess(DATA_DIR, process.env.OWNER_INSECURE_LOCAL_COOKIE !== '1');
+const mandatBridge = createMandatBridge(path.resolve(DATA_DIR, 'mandat-manager'));
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY || '';
 // Full vision model is materially more reliable on handwritten tables than the mini variant.
 const OPENAI_MODEL = process.env.OPENAI_MODEL || 'gpt-4.1';
@@ -1387,12 +1389,30 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, JSON.stringify({ ok: true }), 'application/json; charset=utf-8');
       }
       if (!ownerAuth.session(req)) {
-        if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/tabel-zarplata-app.html')) {
+        if (req.method === 'GET' && ['/', '/tabel-zarplata-app.html', '/mandat-manager', '/mandat-manager/'].includes(url.pathname)) {
           res.writeHead(303, { Location: '/login', 'Cache-Control': 'no-store' });
           return res.end();
         }
         return send(res, 401, 'Authentication required');
       }
+    }
+
+    if (url.pathname === '/mandat-manager' || url.pathname.startsWith('/mandat-manager/')) {
+      if (!REQUIRE_OWNER_AUTH || !ownerAuth.configured || !ownerAuth.session(req)) return send(res, 403, 'Owner access required');
+      if (!['GET', 'POST'].includes(req.method)) return send(res, 405, 'Method not allowed');
+      if (url.pathname === '/mandat-manager') {
+        res.writeHead(303, { Location: '/mandat-manager/', 'Cache-Control': 'no-store' });
+        return res.end();
+      }
+      if (req.method === 'POST' && url.pathname === '/mandat-manager/restore') {
+        const result = await mandatBridge.restore(req);
+        return send(res, result.status, result.message);
+      }
+      if (req.method === 'GET' && url.pathname === '/mandat-manager/' && !mandatBridge.exists()) {
+        return serveFile(res, path.join(ROOT, 'mandat-manager', 'restore.html'), 'text/html; charset=utf-8');
+      }
+      try { return await mandatBridge.proxy(req, res, url); }
+      catch { return send(res, 503, 'Модуль Mandat Manager не запущен.'); }
     }
 
     if (url.pathname === '/viewer-admin' || url.pathname === '/api/viewer-admin') {

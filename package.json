@@ -6,6 +6,7 @@
     "node": ">=22"
   },
   "scripts": {
+    "postinstall": "node mandat-manager/install-render.js",
     "start": "node tabel-server.js"
   },
   "dependencies": {

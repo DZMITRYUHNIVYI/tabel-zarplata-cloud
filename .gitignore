@@ -2,5 +2,9 @@ data/tabel-state.backup.json
 data/tabel-state.tmp.json
 data/history/
 data/viewer-access.json*
+data/mandat-manager/
+mandat-manager/__pycache__/
+mandat-manager/tests/__pycache__/
+mandat-manager/.runtime/
 node_modules/
 .env

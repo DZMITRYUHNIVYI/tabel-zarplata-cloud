@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Перенос Mandat Manager</title>
+<style>
+body{margin:0;background:#f4f7f6;color:#12262a;font:16px system-ui}
+main{max-width:660px;margin:32px auto;padding:20px}
+form{background:white;border:1px solid #cbd9d5;border-radius:6px;padding:16px}
+input,button,progress{display:block;max-width:100%;margin-top:12px;font:inherit}
+button{background:#13634f;color:white;border:0;border-radius:5px;padding:10px 14px}
+</style></head>
+<body><main>
+<a href="/">Назад в программу</a>
+<h1>Перенос Mandat Manager</h1>
+<form id="restore">
+<label for="archive">Архив переноса</label>
+<input type="file" id="archive" accept=".zip,application/zip" required>
+<button id="submit" type="submit">Восстановить базу</button>
+<progress id="progress" max="100" hidden></progress>
+<p id="result" role="status"></p>
+</form></main>
+<script>
+const archive = document.getElementById('archive');
+const submit = document.getElementById('submit');
+const progress = document.getElementById('progress');
+const result = document.getElementById('result');
+document.getElementById('restore').addEventListener('submit', event => {
+  event.preventDefault();
+  const file = archive.files[0];
+  if (!file || submit.disabled) return;
+  if (file.size > 1024 ** 3) { result.textContent = 'Архив больше 1 ГБ.'; return; }
+  const request = new XMLHttpRequest();
+  request.open('POST', './restore');
+  request.setRequestHeader('Content-Type', 'application/zip');
+  request.upload.onprogress = event => {
+    if (event.lengthComputable) progress.value = 100 * event.loaded / event.total;
+  };
+  request.upload.onload = () => { result.textContent = 'Проверяем архив и восстанавливаем базу…'; };
+  request.onload = () => {
+    if (request.status === 201) { location.reload(); return; }
+    result.textContent = request.status === 401 || request.status === 403
+      ? 'Войдите как владелец и откройте вкладку заново.' : request.responseText.slice(0, 240);
+  };
+  request.onerror = () => { result.textContent = 'Соединение прервано. Откройте вкладку заново, чтобы проверить результат.'; };
+  request.onloadend = () => { submit.disabled = archive.disabled = false; progress.hidden = true; };
+  submit.disabled = archive.disabled = true; progress.hidden = false; progress.value = 0;
+  result.textContent = 'Загружаем архив…';
+  request.send(file);
+});
+</script></body></html>
