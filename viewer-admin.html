@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Доступ к табелям</title>
+<style>
+body{background:#f4f7f6;color:#12262a;font:16px system-ui;margin:0}main{max-width:740px;margin:auto;padding:20px}
+section,form{background:white;border:1px solid #cbd9d5;border-radius:6px;padding:14px;margin:14px 0}
+input,select,button{font:inherit;padding:8px}select,output{display:block;width:100%;box-sizing:border-box;margin:8px 0}
+output{overflow-wrap:anywhere;font-family:monospace}fieldset{border:1px solid #cbd9d5;margin:12px 0}
+#projects{max-height:230px;overflow:auto}#projects label{display:block;padding:4px}li{margin:8px 0}li button{margin-left:8px}
+</style></head><body><main>
+<a href="/">Назад в программу</a><h1>Доступ к табелям</h1>
+<p>Страница сотрудников: <a href="/view">Мои табели</a></p>
+<form id="grant"><label for="person">Сотрудник</label><select required id="person"></select>
+<fieldset><legend>Объекты</legend><div id="projects"></div></fieldset><button>Выдать персональный ключ</button></form>
+<section id="issued" hidden><strong>Персональный ключ</strong><output id="result"></output>
+<button id="copy">Копировать ключ</button></section>
+<p id="status" role="status"></p><section><h2>Выданные доступы</h2><ul id="grants"></ul></section>
+</main><script>
+const el = id => document.getElementById(id);
+function node(tag, value) { const result = document.createElement(tag); result.textContent = value; return result; }
+async function api(input) {
+  const response = await fetch('/api/viewer-admin', input ? {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input)
+  } : {});
+  if (!response.ok) throw Error();
+  return response.json();
+}
+async function load() {
+  const { people, projects, grants } = await api();
+  const byName = (a,b) => String(a.name).localeCompare(String(b.name), 'ru');
+  const current = el('person').value;
+  const blank = new Option('Выберите сотрудника', '');
+  el('person').replaceChildren(blank, ...people.sort(byName).map(item => new Option(item.name, item.id)));
+  if (people.some(item => item.id === current)) el('person').value = current;
+  el('projects').replaceChildren(...projects.sort(byName).map(item => {
+    const label = node('label', '');
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox'; checkbox.value = item.id;
+    label.append(checkbox, ' ' + item.name);
+    return label;
+  }));
+  el('grants').replaceChildren(...grants.map(grant => {
+    const person = people.find(item => item.id === grant.personId);
+    const names = projects.filter(item => grant.projectIds.includes(item.id)).map(item => item.name);
+    const li = node('li', (person?.name || 'Удалённый сотрудник') + ' · ' + (names.join(', ') || 'Нет объектов'));
+    const revoke = node('button', 'Отозвать');
+    revoke.addEventListener('click', async () => {
+      if (!confirm('Отозвать доступ к табелям?')) return;
+      try { await api({ action: 'revoke', id: grant.id }); hideKey(); await load(); }
+      catch { failure(); }
+    });
+    li.append(revoke);
+    return li;
+  }));
+  if (!grants.length) el('grants').append(node('li', 'Доступы ещё не выданы'));
+}
+function hideKey() { el('result').textContent = ''; el('issued').hidden = true; }
+function failure() { el('status').textContent = 'Не удалось выполнить действие. Проверьте вход владельца.'; }
+el('grant').addEventListener('submit', async event => {
+  event.preventDefault();
+  const projectIds = [...el('projects').querySelectorAll('input:checked')].map(input => input.value);
+  if (!projectIds.length) { el('status').textContent = 'Выберите хотя бы один объект.'; return; }
+  const personId = el('person').value;
+  if (!confirm('Выдать новый ключ? Если у сотрудника уже есть ключ, он перестанет работать.')) return;
+  try {
+    const { key } = await api({ action: 'issue', personId, projectIds });
+    el('result').textContent = key; el('issued').hidden = false; el('status').textContent = '';
+    await load();
+  } catch { failure(); }
+});
+el('copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(el('result').textContent); el('status').textContent = 'Ключ скопирован.'; }
+  catch { el('status').textContent = 'Выделите ключ и скопируйте вручную.'; }
+});
+load().catch(failure);
+</script></body></html>

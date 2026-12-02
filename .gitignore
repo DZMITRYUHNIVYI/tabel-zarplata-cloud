@@ -1,5 +1,6 @@
 data/tabel-state.backup.json
 data/tabel-state.tmp.json
 data/history/
+data/viewer-access.json*
 node_modules/
 .env

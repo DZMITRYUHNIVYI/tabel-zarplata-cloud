@@ -67,3 +67,61 @@ test('owner gate protects data, writes, files and leaves webhook protected separ
     assert.equal((await fetch(`${base}/api/state`, { headers: { cookie } })).status, 401);
   } finally { child.kill(); }
 });
+
+test('viewer can read only their own approved project rows and revocation takes effect immediately', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tabel-viewer-test-'));
+  fs.writeFileSync(path.join(tmp, 'tabel-state.json'), JSON.stringify({
+    people: [{ id: 'alice', name: 'Alice', rate: 42 }, { id: 'bob', name: 'Bob' }],
+    projects: [{ id: 'allowed', name: 'Allowed' }, { id: 'private', name: 'Private' }],
+    timesheets: [
+      { month: '2026-11', projectId: 'allowed', entries: [{ personId: 'alice', hours: [8] }, { personId: 'bob', hours: [12] }] },
+      { month: '2026-11', projectId: 'private', entries: [{ personId: 'alice', hours: [10] }] }
+    ], settlements: [{ amount: 500 }], telegram: { inbox: [] }
+  }));
+  const probe = net.createServer();
+  await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${probe.address().port}`;
+  const port = probe.address().port;
+  await new Promise(resolve => probe.close(resolve));
+  const salt = Buffer.alloc(16, 8);
+  const hash = `scrypt$${salt.toString('hex')}$${crypto.scryptSync('example-password', salt, 64).toString('hex')}`;
+  const child = spawn(process.execPath, ['tabel-server.js'], {
+    cwd: __dirname, stdio: 'ignore',
+    env: { ...process.env, HOST: '127.0.0.1', PORT: String(port), DATA_DIR: tmp, PUBLIC_BASE_URL: base,
+      REQUIRE_OWNER_AUTH: '1', OWNER_PASSWORD_HASH: hash, OWNER_INSECURE_LOCAL_COOKIE: '1', TELEGRAM_BOT_TOKEN: '' },
+  });
+  const get = (route, cookie) => fetch(base + route, { headers: cookie ? { cookie } : {} });
+  const post = (route, data, cookie, origin = base) => fetch(base + route, {
+    method: 'POST', headers: { origin, 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
+    body: JSON.stringify(data),
+  });
+  try {
+    let ready = false;
+    for (let i = 0; i < 60; i++) {
+      try { if ((await get('/health')).ok) { ready = true; break; } } catch {}
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    assert.ok(ready);
+    assert.equal((await get('/view')).status, 200);
+    assert.equal((await get('/api/viewer/timesheets')).status, 401);
+    const owner = (await post('/api/login', { password: 'example-password' })).headers.get('set-cookie').split(';')[0];
+    const grant = { action: 'issue', personId: 'alice', projectIds: ['allowed'] };
+    assert.equal((await post('/api/viewer-admin', grant)).status, 401);
+    assert.equal((await post('/api/viewer-admin', grant, owner, 'https://other.invalid')).status, 403);
+    const { key } = await (await post('/api/viewer-admin', grant, owner)).json();
+    assert.ok(!fs.readFileSync(path.join(tmp, 'viewer-access.json'), 'utf8').includes(key));
+    const viewer = (await post('/api/viewer/login', { key })).headers.get('set-cookie').split(';')[0];
+    assert.deepEqual(await (await get('/api/viewer/timesheets', viewer)).json(), {
+      name: 'Alice', sheets: [{ project: 'Allowed', month: '2026-11', hours: [8, ...Array(29).fill(0)] }],
+    });
+    for (const route of ['/api/viewer-admin', '/api/state', '/api/backup', '/api/telegram/source/test']) {
+      assert.equal((await get(route, viewer)).status, 401);
+    }
+    assert.equal((await post('/api/state', {}, viewer)).status, 401);
+    assert.equal((await post('/api/viewer/timesheets', {}, viewer)).status, 404);
+    const { grants } = await (await get('/api/viewer-admin', owner)).json();
+    assert.equal((await post('/api/viewer-admin', { action: 'revoke', id: grants[0].id }, owner)).status, 200);
+    assert.equal((await get('/api/viewer/timesheets', viewer)).status, 401);
+    assert.equal((await post('/api/viewer/login', { key })).status, 401);
+  } finally { child.kill(); }
+});

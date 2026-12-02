@@ -2,6 +2,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { createOwnerAuth } = require('./owner-auth');
+const { createViewerAccess, viewerTimesheets } = require('./viewer-access');
 const { createHash, randomUUID } = require('node:crypto');
 const { shouldKeepTelegramMessage } = require('./telegram-noise');
 const { expandSharedTimesheet } = require('./shared-timesheet');
@@ -27,6 +28,7 @@ const TELEGRAM_WEBHOOK_SECRET = process.env.TELEGRAM_WEBHOOK_SECRET || '';
 const PUBLIC_BASE_URL = String(process.env.PUBLIC_BASE_URL || '').replace(/\/$/, '');
 const REQUIRE_OWNER_AUTH = process.env.REQUIRE_OWNER_AUTH === '1';
 const ownerAuth = createOwnerAuth({ passwordHash: process.env.OWNER_PASSWORD_HASH, secureCookie: process.env.OWNER_INSECURE_LOCAL_COOKIE !== '1' });
+const viewerAccess = createViewerAccess(DATA_DIR, process.env.OWNER_INSECURE_LOCAL_COOKIE !== '1');
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY || '';
 // Full vision model is materially more reliable on handwritten tables than the mini variant.
 const OPENAI_MODEL = process.env.OPENAI_MODEL || 'gpt-4.1';
@@ -1328,6 +1330,34 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, `http://${req.headers.host}`);
     if (req.method === 'OPTIONS') return send(res, 204, '');
 
+    if (url.pathname === '/view' || url.pathname.startsWith('/api/viewer/')) {
+      if (!REQUIRE_OWNER_AUTH || !ownerAuth.configured) return send(res, 503, 'Viewer access is unavailable');
+      if (req.method === 'POST' && req.headers.origin !== (PUBLIC_BASE_URL || `http://${req.headers.host}`)) {
+        return send(res, 403, 'Forbidden');
+      }
+      if (req.method === 'GET' && url.pathname === '/view') {
+        return serveFile(res, path.join(ROOT, 'viewer.html'), 'text/html; charset=utf-8');
+      }
+      if (req.method === 'POST' && url.pathname === '/api/viewer/login') {
+        const { key } = JSON.parse(await readBody(req, 4096));
+        if (!viewerAccess.authenticate(key)) return send(res, 401, 'Invalid access key');
+        res.setHeader('Set-Cookie', viewerAccess.cookie(key));
+        return send(res, 200, 'OK');
+      }
+      if (req.method === 'POST' && url.pathname === '/api/viewer/logout') {
+        res.setHeader('Set-Cookie', viewerAccess.cookie());
+        return send(res, 200, 'OK');
+      }
+      if (req.method === 'GET' && url.pathname === '/api/viewer/timesheets') {
+        const access = viewerAccess.session(req);
+        if (!access) return send(res, 401, 'Authentication required');
+        const data = viewerTimesheets(readState().state, access);
+        return data ? send(res, 200, JSON.stringify(data), 'application/json; charset=utf-8')
+          : send(res, 401, 'Access unavailable');
+      }
+      return send(res, 404, 'Not found');
+    }
+
     if (req.method === 'GET' && url.pathname === '/api/auth-mode') {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });
       return res.end(JSON.stringify({ ownerLoginRequired: REQUIRE_OWNER_AUTH }));
@@ -1363,6 +1393,32 @@ const server = http.createServer(async (req, res) => {
         }
         return send(res, 401, 'Authentication required');
       }
+    }
+
+    if (url.pathname === '/viewer-admin' || url.pathname === '/api/viewer-admin') {
+      if (!REQUIRE_OWNER_AUTH || !ownerAuth.configured || !ownerAuth.session(req)) return send(res, 403, 'Owner access required');
+      if (req.method === 'GET' && url.pathname === '/viewer-admin') {
+        return serveFile(res, path.join(ROOT, 'viewer-admin.html'), 'text/html; charset=utf-8');
+      }
+      const state = readState().state || {};
+      if (req.method === 'GET' && url.pathname === '/api/viewer-admin') {
+        const labels = items => (items || []).map(({ id, name }) => ({ id, name }));
+        return send(res, 200, JSON.stringify({ people: labels(state.people), projects: labels(state.projects), grants: viewerAccess.list() }), 'application/json; charset=utf-8');
+      }
+      if (req.method === 'POST' && url.pathname === '/api/viewer-admin') {
+        const input = JSON.parse(await readBody(req, 65536));
+        if (input.action === 'revoke' && typeof input.id === 'string') {
+          viewerAccess.revoke(input.id);
+          return send(res, 200, '{}', 'application/json; charset=utf-8');
+        }
+        const projectIds = Array.isArray(input.projectIds) ? [...new Set(input.projectIds)] : [];
+        if (input.action !== 'issue' || !(state.people || []).some(person => person.id === input.personId) ||
+            !projectIds.length || !projectIds.every(id => (state.projects || []).some(project => project.id === id))) {
+          return send(res, 400, 'Invalid employee or projects');
+        }
+        return send(res, 200, JSON.stringify({ key: viewerAccess.issue(input.personId, projectIds) }), 'application/json; charset=utf-8');
+      }
+      return send(res, 404, 'Not found');
     }
 
     if (req.method === 'GET' && url.pathname === '/api/state') {

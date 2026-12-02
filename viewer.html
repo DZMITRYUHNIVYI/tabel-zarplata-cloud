@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Мои табели</title>
+<style>
+body{margin:0;background:#f4f7f6;color:#12262a;font:16px system-ui}
+main{max-width:740px;margin:auto;padding:20px}
+header,summary{display:flex;align-items:center;justify-content:space-between;gap:12px}
+details,form{background:white;border:1px solid #cbd9d5;border-radius:6px;margin:12px 0;padding:14px}
+summary{cursor:pointer;font-weight:600;display:list-item}
+input,button{box-sizing:border-box;font:inherit;padding:10px;border:1px solid #76968f;border-radius:5px}
+input{width:100%;margin:8px 0}button{background:#13634f;color:white;cursor:pointer}
+dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(64px,1fr));gap:4px}
+dl div{padding:6px;background:#f0f5f3;text-align:center}dl div.weekend{background:#fff1df}
+dd{margin:3px 0 0;font-weight:600}dt{font-size:13px}
+</style>
+</head>
+<body><main>
+<header><h1>Мои табели</h1><button id="logout" hidden>Выйти</button></header>
+<form id="login"><label for="key">Персональный ключ доступа</label>
+<input id="key" type="password" maxlength="43" required autocomplete="off" autocapitalize="off" spellcheck="false">
+<button>Войти</button></form>
+<p id="status" role="status"></p><section id="sheets"></section>
+</main>
+<script>
+const login = document.getElementById('login');
+const key = document.getElementById('key');
+const logout = document.getElementById('logout');
+const statusNode = document.getElementById('status');
+const sheets = document.getElementById('sheets');
+const format = new Intl.NumberFormat('ru');
+const months = new Intl.DateTimeFormat('ru', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+function element(tag, value) {
+  const node = document.createElement(tag);
+  node.textContent = value;
+  return node;
+}
+async function load() {
+  const response = await fetch('/api/viewer/timesheets');
+  if (response.status === 401) {
+    sheets.replaceChildren(); logout.hidden = true; login.hidden = false; statusNode.textContent = ''; return;
+  }
+  if (!response.ok) throw Error();
+  const data = await response.json();
+  login.hidden = true; logout.hidden = false;
+  statusNode.textContent = data.sheets.length ? data.name : data.name + ' · Табелей пока нет';
+  sheets.replaceChildren(...data.sheets.map(sheet => {
+    const details = document.createElement('details');
+    const date = new Date(sheet.month + '-01T00:00:00Z');
+    details.append(element('summary', sheet.project + ' · ' + months.format(date) + ' · ' +
+      format.format(sheet.hours.reduce((a, b) => a + b, 0)) + ' ч'));
+    const days = document.createElement('dl');
+    sheet.hours.forEach((value, index) => {
+      const day = document.createElement('div');
+      const weekday = (date.getUTCDay() + index) % 7;
+      if (weekday === 0 || weekday === 6) day.className = 'weekend';
+      day.append(element('dt', index + 1), element('dd', value ? format.format(value) : '–'));
+      days.append(day);
+    });
+    details.append(days);
+    return details;
+  }));
+}
+function unavailable() { statusNode.textContent = 'Не удалось открыть табели. Попробуйте ещё раз.'; }
+login.addEventListener('submit', async event => {
+  event.preventDefault();
+  try {
+    const response = await fetch('/api/viewer/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: key.value.trim() }) });
+    if (response.status === 401) { statusNode.textContent = 'Ключ неверный или доступ отозван.'; return; }
+    if (!response.ok) throw Error();
+    key.value = '';
+    await load();
+  } catch { unavailable(); }
+});
+logout.addEventListener('click', async () => {
+  try {
+    const response = await fetch('/api/viewer/logout', { method: 'POST' });
+    if (!response.ok) throw Error();
+    await load();
+  } catch { unavailable(); }
+});
+load().catch(unavailable);
+</script></body></html>
