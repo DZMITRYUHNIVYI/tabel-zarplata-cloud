@@ -3578,7 +3578,7 @@
         const rows = reviewMonthEntries[month].map((entry, index) => {
           const choices = peopleAlphabetically().map(person => `<option value="${escapeHtml(person.id)}" ${person.id === entry.personId ? 'selected' : ''}>${escapeHtml(person.name)}</option>`).join('');
           const cells = Array.from({ length: count }, (_, day) => `<td data-day-label="${day + 1}" class="num ${isWeekendDay(month, day) ? 'weekend-cell' : ''}"><input ${hourField(entry.hours?.[day], index, day, isWeekendDay(month, day) ? 'weekend-hour' : '')} data-review-day="${day}" ${entry.attendancePendingDays?.includes(day + 1) ? 'data-attendance-pending placeholder="×"' : ''}></td>`).join('');
-          return `<tr data-review-row data-month="${escapeHtml(month)}" data-row="${index}"><td><input type="search" data-review-person-search aria-label="Поиск сотрудника" placeholder="Поиск сотрудника"><select data-review-person aria-label="Сотрудник"><option value="">Выберите сотрудника</option>${choices}</select>${entry.sourceName ? `<small style="display:block;white-space:normal">${escapeHtml(entry.sourceName)}</small>` : ''}<button type="button" data-select-review-row>Выделить строку</button></td>${cells}<td class="num"><strong data-review-row-total></strong></td><td><button type="button" onclick="removeReviewPerson('${escapeHtml(month)}',${index})" title="Убрать сотрудника" aria-label="Убрать сотрудника">×</button></td></tr>`;
+          return `<tr data-review-row data-month="${escapeHtml(month)}" data-row="${index}"><td><input type="search" data-review-person-search aria-label="Поиск сотрудника" placeholder="Поиск сотрудника"><select data-review-person aria-label="Сотрудник"><option value="">Выберите сотрудника</option>${choices}</select>${entry.sourceName ? `<small style="display:block;white-space:normal">${escapeHtml(entry.sourceName)}</small>` : ''}</td>${cells}<td class="num"><strong data-review-row-total></strong></td><td><button type="button" onclick="removeReviewPerson('${escapeHtml(month)}',${index})" title="Убрать сотрудника" aria-label="Убрать сотрудника">×</button></td></tr>`;
         }).join('');
         return `<h3>${escapeHtml(monthDisplay(month))} · <span data-review-month-total="${escapeHtml(month)}"></span></h3><div class="table-wrap review-days-wrap"><table><thead><tr class="review-week-head"><th rowspan="2">Сотрудник</th>${weekRanges.map(range => `<th colspan="${range.end - range.start + 1}" title="${escapeHtml(range.label)}">${range.weekNumber}</th>`).join('')}<th rowspan="2">Итого</th><th rowspan="2"></th></tr><tr>${Array.from({ length: count }, (_, i) => `<th class="${isWeekendDay(month, i) ? 'weekend-cell' : ''}">${i + 1}</th>`).join('')}</tr></thead><tbody>${rows || `<tr><td colspan="${count + 3}">Сотрудники не добавлены</td></tr>`}</tbody></table></div>${bulkPicker}`;
       }).join('');
@@ -4760,7 +4760,8 @@
       if (!next) return;
       next.focus();
       next.select();
-      if (!review) selectHourCell(next, event.shiftKey ? { shiftKey: true } : {});
+      if (review) selectReviewHours(input, next, event.shiftKey);
+      else selectHourCell(next, event.shiftKey ? { shiftKey: true } : {});
       next.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
     function deleteSheet() {
@@ -5179,26 +5180,29 @@ ${worksheets}
       if (hide) setInboxHidden(hide.dataset.inboxHide, true);
       if (restore) setInboxHidden(restore.dataset.inboxRestore, false);
     });
+    function selectReviewHours(start, end = start, extend = false) {
+      const editor = byId('reviewHoursEditor');
+      const table = start.closest('table');
+      const anchor = extend && table === editor.reviewAnchor?.closest('table') ? editor.reviewAnchor : (extend ? start : end);
+      editor.reviewAnchor = anchor;
+      editor.querySelectorAll('.review-selected').forEach(cell => cell.classList.remove('review-selected'));
+      const inRange = (value, a, b) => value >= Math.min(a, b) && value <= Math.max(a, b);
+      table.querySelectorAll('[data-review-day]').forEach(cell => {
+        if (inRange(+cell.dataset.row, +anchor.dataset.row, +end.dataset.row) &&
+            inRange(+cell.dataset.col, +anchor.dataset.col, +end.dataset.col)) cell.classList.add('review-selected');
+      });
+    }
+    byId('inboxReviewPanel').addEventListener('mousedown', event => {
+      if (event.shiftKey && event.button === 0 && event.target.matches('[data-review-day]')) event.preventDefault();
+    });
     byId('inboxReviewPanel').addEventListener('click', event => {
       const addRoster = event.target.closest('[data-add-review-roster]');
       if (addRoster) { addReviewPeople(addRoster.closest('[data-roster-month]')); return; }
-      const rowButton = event.target.closest('[data-select-review-row]');
       const reviewCell = event.target.closest('[data-review-day]');
-      if (rowButton || reviewCell) {
-        const row = (rowButton || reviewCell).closest('[data-review-row]');
-        const cells = [...row.querySelectorAll('[data-review-day]')];
-        const start = rowButton ? cells[0] : reviewCell;
-        const end = rowButton ? cells.at(-1) : reviewCell;
-        const editor = byId('reviewHoursEditor');
-        const anchor = event.shiftKey && start.closest('table') === editor.reviewAnchor?.closest('table') ? editor.reviewAnchor : start;
-        editor.reviewAnchor = anchor;
-        editor.querySelectorAll('.review-selected').forEach(cell => cell.classList.remove('review-selected'));
-        const inRange = (value, a, b) => value >= Math.min(a, b) && value <= Math.max(a, b);
-        start.closest('table').querySelectorAll('[data-review-day]').forEach(cell => {
-          if (inRange(+cell.dataset.row, +anchor.dataset.row, +end.dataset.row) &&
-              inRange(+cell.dataset.col, +anchor.dataset.col, +end.dataset.col)) cell.classList.add('review-selected');
-        });
-        if (rowButton) start.focus({ preventScroll: true });
+      if (reviewCell) {
+        selectReviewHours(reviewCell, reviewCell, event.shiftKey);
+        reviewCell.focus({ preventScroll: true });
+        if (!event.shiftKey && !reviewCell.readOnly) reviewCell.select();
       }
       if (event.target.closest('[data-fill-review-attendance]')) {
         const hours = parseHourCell(byId('reviewAttendanceHours').value);
@@ -5250,8 +5254,30 @@ ${worksheets}
       event.preventDefault();
       pasteHoursGrid(parseHoursClipboard(event.clipboardData?.getData('text/plain')));
     });
-    document.addEventListener('keydown', event => {
-      if (event.target.matches?.('[data-review-day]')) handleHourKey(event);
+    let reviewClipboardFallback = null;
+    byId('inboxReviewPanel').addEventListener('keydown', event => {
+      const cell = event.target;
+      if (!cell.matches?.('[data-review-day]')) return;
+      if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+        const key = event.key.toLowerCase();
+        if (key === 'c' && navigator.clipboard?.writeText) {
+          const grid = selectedReviewGrid(cell);
+          if (grid.length) {
+            event.preventDefault();
+            reviewClipboardFallback = grid;
+            navigator.clipboard.writeText(reviewGridText(grid)).then(() => {
+              if (reviewClipboardFallback === grid) reviewClipboardFallback = null;
+            }, () => {});
+            return;
+          }
+        }
+        if (key === 'v' && reviewClipboardFallback && !cell.readOnly) {
+          event.preventDefault();
+          pasteReviewGrid(cell, reviewClipboardFallback);
+          return;
+        }
+      }
+      handleHourKey(event);
     });
     document.addEventListener('input', event => {
       if (event.target.matches?.('[data-review-roster-search]')) {
@@ -5273,36 +5299,49 @@ ${worksheets}
       }
     });
     document.addEventListener('change', event => {
-      if (event.target.matches?.('input.hours-input')) event.target.reportValidity();
+      if (event.target.matches?.('input.hours-input:not([data-review-day])')) event.target.reportValidity();
     });
-    document.addEventListener('paste', event => {
-      const input = event.target;
-      if (!input.matches?.('[data-review-day]') || input.readOnly) return;
-      event.preventDefault();
-      const grid = parseHoursClipboard(event.clipboardData?.getData('text/plain'));
+    function pasteReviewGrid(input, grid) {
+      if (!grid.length) return;
       if (grid.some(line => line.some(value => parseHourCell(value) === null))) return alert('Вставка отменена: часы должны быть числом от 0 до 24.');
       const table = input.closest('table');
       grid.forEach((line, y) => line.forEach((value, x) => {
         const row = Number(input.dataset.row) + y;
         const col = Number(input.dataset.col) + x;
         const cell = table.querySelector(`[data-review-day][data-row="${row}"][data-col="${col}"]`);
-        if (!cell) return;
+        if (!cell || cell.readOnly) return;
         cell.value = parseHourCell(value) || '';
         markHourField(cell);
       }));
       refreshReviewTotals();
+    }
+    byId('inboxReviewPanel').addEventListener('paste', event => {
+      const input = event.target;
+      if (!input.matches?.('[data-review-day]') || input.readOnly) return;
+      event.preventDefault();
+      pasteReviewGrid(input, parseHoursClipboard(event.clipboardData?.getData('text/plain')));
     });
-    byId('inboxReviewPanel').addEventListener('copy', event => {
-      const cell = event.target.closest('[data-review-day]');
-      if (!cell?.classList.contains('review-selected') || !event.clipboardData) return;
+    function selectedReviewGrid(cell) {
+      if (!cell?.classList.contains('review-selected')) return [];
       const selected = [...cell.closest('table').querySelectorAll('.review-selected')];
-      if (selected.length < 2) return;
+      if (selected.length < 2) return [];
       const rows = new Map();
       selected.forEach(input => {
         if (!rows.has(input.dataset.row)) rows.set(input.dataset.row, []);
         rows.get(input.dataset.row).push(input.value);
       });
-      event.clipboardData.setData('text/plain', [...rows.values()].map(row => row.join('\t')).join('\n'));
+      return [...rows.values()];
+    }
+    function reviewGridText(grid) {
+      return grid.map(row => row.join('\t')).join('\n');
+    }
+    byId('inboxReviewPanel').addEventListener('copy', event => {
+      const cell = event.target.closest('[data-review-day]');
+      if (!cell) return;
+      reviewClipboardFallback = null;
+      const grid = selectedReviewGrid(cell);
+      if (!grid.length || !event.clipboardData) return;
+      event.clipboardData.setData('text/plain', reviewGridText(grid));
       event.preventDefault();
     });
     byId('hoursTable').addEventListener('click', event => {
