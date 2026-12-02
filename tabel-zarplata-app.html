@@ -1458,6 +1458,8 @@
     }
     #sheetRelatedDocuments a { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
     #sheetRelatedDocuments li { margin-bottom: 8px; overflow-wrap: anywhere; }
+    #sheetRelatedDocuments details { border-top: 1px solid var(--line); padding: 8px 0; }
+    #sheetRelatedDocuments summary { cursor: pointer; font-weight: 600; }
     #sheetWorkspace { order: 0; min-width: 0; }
     #sheetSettings { order: 1; min-width: 0; }
     #sheetSettings > summary { padding: 12px 16px; font-weight: 700; cursor: pointer; }
@@ -2894,22 +2896,57 @@
       } else {
         const entries = ai.monthEntries || { [ai.month || '']: ai.entries || [] };
         for (const [month, rows] of Object.entries(entries)) {
-          for (const row of rows || []) (row.hours || []).forEach((hours, index) => {
-            if (!(Number(hours) > 0)) return;
-            const date = parse(month + '-' + String(index + 1).padStart(2, '0'));
-            if (date) dates.push(date);
-          });
+          for (const row of rows || []) {
+            const days = new Set(row.attendancePendingDays || []);
+            (row.hours || []).forEach((hours, index) => { if (Number(hours) > 0) days.add(index + 1); });
+            for (const day of days) {
+              const date = parse(month + '-' + String(day).padStart(2, '0'));
+              if (date) dates.push(date);
+            }
+          }
         }
       }
       if (dates.length) {
         dates.sort((a, b) => a - b);
         const first = localDateText(dates[0]);
         const last = localDateText(dates.at(-1));
-        const weeks = [...new Set(dates.map(isoWeekNumber))];
-        return { first, text: `${weeks.length === 1 ? 'Неделя' : 'Недели'} ${weeks.join(', ')} · ${first === last ? first : first + ' — ' + last}` };
+        const weeks = new Map();
+        for (const date of dates) {
+          const monday = new Date(date);
+          monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+          weeks.set(localDateText(monday), isoWeekNumber(monday));
+        }
+        return { first, last, weeks };
       }
       const week = Number(ai.weekNumber);
-      return { first: '', text: Number.isInteger(week) && week >= 1 && week <= 53 ? 'Неделя ' + week : 'Неделя не указана' };
+      return { first: '', last: '', weeks: new Map(), week: Number.isInteger(week) && week >= 1 && week <= 53 ? week : null };
+    }
+    function renderSheetDocuments(documents, month, origin) {
+      const ranges = monthWeekRanges(month);
+      const groups = new Map();
+      for (const item of documents) {
+        const info = timesheetSourceWeek(item.ai);
+        const matching = ranges.filter(range => info.weeks.has(range.fullStart) || (!info.weeks.size && range.weekNumber === info.week));
+        const weeks = matching.length ? matching.map(range => [range.fullStart, range.weekNumber])
+          : info.weeks.size ? [...info.weeks] : [[info.week ? 'week-' + info.week : 'unknown', info.week]];
+        for (const [key, number] of weeks) {
+          if (!groups.has(key)) groups.set(key, { key, number, files: [] });
+          groups.get(key).files.push({ item, ...info });
+        }
+      }
+      const sorted = [...groups.values()].sort((a, b) => {
+        const dated = group => /^\d{4}-/.test(group.key);
+        return Number(dated(b)) - Number(dated(a)) ||
+          (dated(a) ? b.key.localeCompare(a.key) : (b.number || 0) - (a.number || 0));
+      });
+      return `<h3>Файлы табеля · ${documents.length}</h3>${sorted.length ? sorted.map(({ key, number, files }) => {
+        const monday = /^\d{4}-/.test(key) ? new Date(key + 'T12:00:00') : null;
+        const sunday = monday && new Date(monday);
+        if (sunday) sunday.setDate(sunday.getDate() + 6);
+        const label = number ? `Неделя ${number}${monday ? ' · ' + shortDate(monday) + '–' + shortDate(sunday) : ''}` : 'Неделя не указана';
+        return `<details data-document-week="${escapeHtml(key)}"><summary>${escapeHtml(label)} · ${files.length}</summary><ul>${files.map(({ item, first, last }) =>
+          `<li><a target="_blank" rel="noopener" href="${origin}/api/telegram/source/${encodeURIComponent(item.id)}">${escapeHtml(item.source.fileName || 'Оригинал табеля')}</a>${first ? ' · ' + escapeHtml(first === last ? first : first + ' — ' + last) : ''}</li>`).join('')}</ul></details>`;
+      }).join('') : '<p class="muted">Связанных файлов нет</p>'}`;
     }
     function renderHours() {
       const sheet = getSheet(activeSheetId);
@@ -2923,11 +2960,12 @@
         sheet && getProject(sheet.projectId) ? entityButton('project', sheet.projectId, 'Карточка объекта') : '',
         alternatives.length ? `<select aria-label="Открыть другой табель" id="relatedSheetPicker"><option value="">Другой объект / месяц</option>${alternatives.map(item => `<option value="${escapeHtml(item.id)}">${escapeHtml(getProject(item.projectId)?.name || 'Объект')} · ${escapeHtml(monthDisplay(sheetMonth(item)))}</option>`).join('')}</select>` : '',
       ].join('');
-      const documents = sources.map(item => ({ item, ...timesheetSourceWeek(item.ai) }))
-        .sort((a, b) => b.first.localeCompare(a.first));
-      related.hidden = !documents.length;
-      related.innerHTML = documents.length ? `<h3>Файлы табеля</h3><ul>${documents.map(({ item, text }) =>
-        `<li><strong>${escapeHtml(text)}</strong> · <a target="_blank" rel="noopener" href="${origin}/api/telegram/source/${encodeURIComponent(item.id)}">${escapeHtml(item.source.fileName || 'Оригинал табеля')}</a></li>`).join('')}</ul>` : '';
+      const openWeeks = related.dataset.sheetId === sheet?.id
+        ? new Set([...related.querySelectorAll('details[open]')].map(group => group.dataset.documentWeek)) : new Set();
+      related.dataset.sheetId = sheet?.id || '';
+      related.hidden = !sheet;
+      related.innerHTML = sheet ? renderSheetDocuments(sources, sheetMonth(sheet), origin) : '';
+      related.querySelectorAll('details').forEach(group => { group.open = openWeeks.has(group.dataset.documentWeek); });
       const picker = byId('relatedSheetPicker');
       if (picker) picker.onchange = () => { if (picker.value) selectSheet(picker.value); };
       if (!sheet) {
