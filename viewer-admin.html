@@ -10,14 +10,19 @@ output{overflow-wrap:anywhere;font-family:monospace}fieldset{border:1px solid #c
 #projects{max-height:230px;overflow:auto}#projects label{display:block;padding:4px}li{margin:8px 0}li button{margin-left:8px}
 </style></head><body><main>
 <a href="/">Назад в программу</a><h1>Доступ к табелям</h1>
-<p>Страница сотрудников: <a href="/view">Мои табели</a></p>
+<p>Режим: только просмотр своих часов. <a href="/view" target="_blank" rel="noopener">Мои табели</a>
+<button type="button" id="copyLink">Копировать ссылку</button></p>
 <form id="grant"><label for="person">Сотрудник</label><select required id="person"></select>
-<fieldset><legend>Объекты</legend><div id="projects"></div></fieldset><button>Выдать персональный ключ</button></form>
+<fieldset><legend>Объекты</legend><input id="projectSearch" type="search" aria-label="Поиск объектов" placeholder="Поиск объектов"><div id="projects"></div></fieldset>
+<button id="submitGrant">Выдать персональный ключ</button>
+<button id="rotateKey" type="button" hidden>Выдать новый ключ</button></form>
 <section id="issued" hidden><strong>Персональный ключ</strong><output id="result"></output>
 <button id="copy">Копировать ключ</button></section>
 <p id="status" role="status"></p><section><h2>Выданные доступы</h2><ul id="grants"></ul></section>
 </main><script>
 const el = id => document.getElementById(id);
+let grantsByPerson = new Map();
+let busy = false;
 function node(tag, value) { const result = document.createElement(tag); result.textContent = value; return result; }
 async function api(input) {
   const response = await fetch('/api/viewer-admin', input ? {
@@ -28,6 +33,7 @@ async function api(input) {
 }
 async function load() {
   const { people, projects, grants } = await api();
+  grantsByPerson = new Map(grants.map(grant => [grant.personId, grant]));
   const byName = (a,b) => String(a.name).localeCompare(String(b.name), 'ru');
   const current = el('person').value;
   const blank = new Option('Выберите сотрудника', '');
@@ -44,30 +50,73 @@ async function load() {
     const person = people.find(item => item.id === grant.personId);
     const names = projects.filter(item => grant.projectIds.includes(item.id)).map(item => item.name);
     const li = node('li', (person?.name || 'Удалённый сотрудник') + ' · ' + (names.join(', ') || 'Нет объектов'));
+    const edit = node('button', 'Настроить');
+    edit.disabled = !person;
+    edit.addEventListener('click', () => {
+      if (busy) return;
+      el('person').value = grant.personId;
+      selectGrant();
+      el('person').focus();
+    });
     const revoke = node('button', 'Отозвать');
     revoke.addEventListener('click', async () => {
-      if (!confirm('Отозвать доступ к табелям?')) return;
-      try { await api({ action: 'revoke', id: grant.id }); hideKey(); await load(); }
+      if (busy || !confirm('Отозвать доступ к табелям?')) return;
+      busy = true;
+      try { await api({ action: 'revoke', id: grant.id }); hideKey(); await load(); el('status').textContent = 'Доступ отозван.'; }
       catch { failure(); }
+      finally { busy = false; }
     });
-    li.append(revoke);
+    li.append(edit, revoke);
     return li;
   }));
   if (!grants.length) el('grants').append(node('li', 'Доступы ещё не выданы'));
+  selectGrant(false);
+}
+function selectGrant(clearKey = true) {
+  if (clearKey) hideKey();
+  const grant = grantsByPerson.get(el('person').value);
+  const selected = new Set(grant?.projectIds || []);
+  el('projects').querySelectorAll('input').forEach(input => { input.checked = selected.has(input.value); });
+  el('projectSearch').value = '';
+  filterProjects();
+  el('submitGrant').textContent = grant ? 'Сохранить настройки' : 'Выдать персональный ключ';
+  el('rotateKey').hidden = !grant;
+}
+function filterProjects() {
+  const query = el('projectSearch').value.trim().toLocaleLowerCase('ru');
+  el('projects').querySelectorAll('label').forEach(label => {
+    label.style.display = label.textContent.toLocaleLowerCase('ru').includes(query) ? '' : 'none';
+  });
 }
 function hideKey() { el('result').textContent = ''; el('issued').hidden = true; }
 function failure() { el('status').textContent = 'Не удалось выполнить действие. Проверьте вход владельца.'; }
-el('grant').addEventListener('submit', async event => {
-  event.preventDefault();
+async function saveGrant(rotate = false) {
+  if (busy) return;
   const projectIds = [...el('projects').querySelectorAll('input:checked')].map(input => input.value);
   if (!projectIds.length) { el('status').textContent = 'Выберите хотя бы один объект.'; return; }
   const personId = el('person').value;
-  if (!confirm('Выдать новый ключ? Если у сотрудника уже есть ключ, он перестанет работать.')) return;
+  const existing = grantsByPerson.get(personId);
+  if (rotate && (!existing || !confirm('Выдать новый ключ? Прежний ключ и активные сеансы перестанут работать.'))) return;
+  const action = existing && !rotate ? 'update' : 'issue';
+  busy = true;
+  const buttons = [el('submitGrant'), el('rotateKey'), el('person')];
+  buttons.forEach(button => { button.disabled = true; });
   try {
-    const { key } = await api({ action: 'issue', personId, projectIds });
-    el('result').textContent = key; el('issued').hidden = false; el('status').textContent = '';
+    const { key } = await api({ action, personId, projectIds });
+    hideKey();
+    if (key) { el('result').textContent = key; el('issued').hidden = false; }
+    el('status').textContent = key ? 'Ключ выдан.' : 'Настройки сохранены. Ключ не изменился.';
     await load();
   } catch { failure(); }
+  finally { busy = false; buttons.forEach(button => { button.disabled = false; }); }
+}
+el('grant').addEventListener('submit', event => { event.preventDefault(); void saveGrant(); });
+el('rotateKey').addEventListener('click', () => saveGrant(true));
+el('person').addEventListener('change', () => selectGrant());
+el('projectSearch').addEventListener('input', filterProjects);
+el('copyLink').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(new URL('/view', location.href).href); el('status').textContent = 'Ссылка скопирована.'; }
+  catch { el('status').textContent = 'Скопируйте адрес ссылки «Мои табели».'; }
 });
 el('copy').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(el('result').textContent); el('status').textContent = 'Ключ скопирован.'; }

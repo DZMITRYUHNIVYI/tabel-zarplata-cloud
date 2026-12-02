@@ -1569,6 +1569,7 @@
       <button data-view="payroll">Зарплаты</button>
       <button data-view="settlements">Выплаты</button>
       <button data-view="inbox">Входящие</button>
+      <button data-view="access">Доступы</button>
     </nav>
   </header>
   <main>
@@ -1848,6 +1849,12 @@
             </div>
           </div>
         </div>
+      </div>
+    </section>
+    <section id="access" class="view">
+      <div class="panel">
+        <div class="panel-head"><h2>Доступы</h2><a id="openAccessAdmin" class="button" target="_blank" rel="noopener" hidden>Открыть настройки доступа</a></div>
+        <iframe id="accessAdminFrame" title="Настройки доступа к табелям" hidden style="width:100%;height:78vh;border:0"></iframe>
       </div>
     </section>
     <section id="inbox" class="view">
@@ -5248,6 +5255,15 @@ ${worksheets}
       const refresh = { dashboard: renderDashboard, people: renderPeople, projects: renderProjects,
         objectDays: renderObjectDays, invoices: renderInvoices, payroll: renderPayroll, settlements: renderSettlements };
       refresh[button.dataset.view]?.();
+      if (button.dataset.view === 'access') {
+        const url = new URL('/viewer-admin', CLOUD_API);
+        const frame = byId('accessAdminFrame');
+        const link = byId('openAccessAdmin');
+        link.href = url.href;
+        link.hidden = false;
+        if (url.origin === location.origin && !frame.hasAttribute('src')) frame.src = url.href;
+        frame.hidden = url.origin !== location.origin;
+      }
     });
     byId('dashboardMonth').addEventListener('change', renderDashboard);
     byId('dashboardProject').addEventListener('change', renderDashboard);

@@ -40,6 +40,14 @@ function createViewerAccess(directory, secure) {
       return `${cookieName}=${key}; HttpOnly; SameSite=Strict; Path=/api/viewer; Max-Age=${key ? 604800 : 0}${secure ? '; Secure' : ''}`;
     },
     list: () => read().map(({ id, personId, projectIds }) => ({ id, personId, projectIds })),
+    update(personId, projectIds) {
+      const records = read();
+      const record = records.find(item => item.personId === personId);
+      if (!record) return false;
+      record.projectIds = projectIds;
+      save(records);
+      return true;
+    },
     revoke: id => save(read().filter(record => record.id !== id)),
   };
 }

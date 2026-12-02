@@ -119,6 +119,13 @@ test('viewer can read only their own approved project rows and revocation takes 
     }
     assert.equal((await post('/api/state', {}, viewer)).status, 401);
     assert.equal((await post('/api/viewer/timesheets', {}, viewer)).status, 404);
+    const update = { ...grant, action: 'update', projectIds: ['private'] };
+    assert.equal((await post('/api/viewer-admin', update, viewer)).status, 401);
+    assert.equal((await post('/api/viewer-admin', { ...update, projectIds: ['unknown'] }, owner)).status, 400);
+    assert.equal((await post('/api/viewer-admin', update, owner)).status, 200);
+    assert.deepEqual(await (await get('/api/viewer/timesheets', viewer)).json(), {
+      name: 'Alice', sheets: [{ project: 'Private', month: '2026-11', hours: [10, ...Array(29).fill(0)] }],
+    });
     const { grants } = await (await get('/api/viewer-admin', owner)).json();
     assert.equal((await post('/api/viewer-admin', { action: 'revoke', id: grants[0].id }, owner)).status, 200);
     assert.equal((await get('/api/viewer/timesheets', viewer)).status, 401);

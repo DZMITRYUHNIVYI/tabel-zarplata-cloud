@@ -1389,7 +1389,7 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, JSON.stringify({ ok: true }), 'application/json; charset=utf-8');
       }
       if (!ownerAuth.session(req)) {
-        if (req.method === 'GET' && ['/', '/tabel-zarplata-app.html', '/mandat-manager', '/mandat-manager/'].includes(url.pathname)) {
+        if (req.method === 'GET' && ['/', '/tabel-zarplata-app.html', '/mandat-manager', '/mandat-manager/', '/viewer-admin'].includes(url.pathname)) {
           res.writeHead(303, { Location: '/login', 'Cache-Control': 'no-store' });
           return res.end();
         }
@@ -1432,9 +1432,14 @@ const server = http.createServer(async (req, res) => {
           return send(res, 200, '{}', 'application/json; charset=utf-8');
         }
         const projectIds = Array.isArray(input.projectIds) ? [...new Set(input.projectIds)] : [];
-        if (input.action !== 'issue' || !(state.people || []).some(person => person.id === input.personId) ||
+        if (!['issue', 'update'].includes(input.action) || !(state.people || []).some(person => person.id === input.personId) ||
             !projectIds.length || !projectIds.every(id => (state.projects || []).some(project => project.id === id))) {
           return send(res, 400, 'Invalid employee or projects');
+        }
+        if (input.action === 'update') {
+          return viewerAccess.update(input.personId, projectIds)
+            ? send(res, 200, '{}', 'application/json; charset=utf-8')
+            : send(res, 404, 'Access grant not found');
         }
         return send(res, 200, JSON.stringify({ key: viewerAccess.issue(input.personId, projectIds) }), 'application/json; charset=utf-8');
       }
