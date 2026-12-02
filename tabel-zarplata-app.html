@@ -1510,9 +1510,14 @@
     .review-days-wrap input.weekend-hour, #hoursTable .weekend-cell input.hours-input { background: #fbeddb; }
     .review-days-wrap [data-review-person-search] { min-height: 28px; padding-block: 3px; }
     #sheetWorkspace #hoursTable { min-width: 0; width: 100%; }
+    #sheetWorkspace .hours-grid-wrap { max-height: none; overflow: visible; }
+    #sheetWorkspace #hoursTable col.person-col { width: 118px; }
+    #sheetWorkspace #hoursTable col.total-col { width: 58px; }
     #sheetWorkspace #hoursTable col.day-col { width: auto; }
-    #sheetWorkspace #hoursTable th, #sheetWorkspace #hoursTable td { padding-inline: 1px; }
-    #sheetWorkspace #hoursTable .hours-input { min-width: 0; width: 100%; padding-inline: 1px; font-size: 10px; }
+    #sheetWorkspace #hoursTable th, #sheetWorkspace #hoursTable td { padding: 1px; }
+    #sheetWorkspace #hoursTable .hours-input { min-height: 20px; min-width: 0; width: 100%; padding: 1px; font-size: 10px; }
+    #sheetWorkspace #hoursTable .entity-link { min-height: 18px; font-size: 10px; white-space: normal; line-height: 1.15; }
+    #sheetWorkspace #hoursTable .person-rate { font-size: 9px; line-height: 1.1; }
     #sheetWorkspace #hoursTable .week-label-row th { white-space: normal; font-size: 10px; }
     #hoursTable .week-inline { display: none; }
     #sheetWorkspace #mobileWeekNav { display: none; }
@@ -1524,7 +1529,7 @@
       #sheetWorkspace #hoursTable tbody td:first-child, #hoursTable .week-inline { grid-column: 1 / -1; position: static; }
       #hoursTable .week-inline { display: block; color: #155e66; background: #e4f1ef; font-size: 11px; }
       #hoursTable td[data-day-label]::before { content: attr(data-day-label); display: block; text-align: center; font-size: 10px; }
-      #sheetWorkspace #hoursTable .hours-input { min-height: 30px; font-size: 12px; }
+      #sheetWorkspace #hoursTable .hours-input { min-height: 25px; font-size: 12px; }
     }
     @media (max-width: 850px) {
       .review-comparison { grid-template-columns: minmax(0, 1fr); }
@@ -1627,7 +1632,7 @@
               <button id="copyHoursBtn">Копировать</button>
               <button id="pasteHoursBtn">Вставить</button>
             </div>
-            <div class="table-wrap compact"><table id="hoursTable"></table></div>
+            <div class="table-wrap compact hours-grid-wrap"><table id="hoursTable"></table></div>
             <div class="toolbar" style="margin-top:10px">
               <span class="footer-note" id="timesheetSaveStatus" style="margin-right:auto">Изменения сохраняются автоматически.</span>
               <button id="exportCurrentSheetBtn">Excel табеля</button>
@@ -2048,7 +2053,10 @@
       });
       return changed;
     }
+    let hoursLocalSaveTimer = null;
     function saveLocalState() {
+      clearTimeout(hoursLocalSaveTimer);
+      hoursLocalSaveTimer = null;
       if (stateLoadFailed) return;
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     }
@@ -2056,6 +2064,12 @@
       saveLocalState();
       scheduleCloudSave();
     }
+    function scheduleHoursSave() {
+      clearTimeout(hoursLocalSaveTimer);
+      hoursLocalSaveTimer = setTimeout(saveLocalState, 250);
+      scheduleCloudSave();
+    }
+    window.addEventListener('pagehide', () => { if (hoursLocalSaveTimer !== null) saveLocalState(); });
     function scheduleCloudSave() {
       if (!isCloudMode || !cloudReady) return;
       clearTimeout(cloudSaveTimer);
@@ -4432,11 +4446,11 @@
       const hours = parseHourCell(rawValue);
       if (typeof value === 'object') markHourField(value, hours);
       if (hours === null) return;
+      if (num(entry.hours[dayIndex]) === hours) return;
       entry.hours[dayIndex] = hours;
       if (byId('timesheetSaveStatus')) byId('timesheetSaveStatus').textContent = 'Есть несохранённые изменения...';
-      saveState();
+      scheduleHoursSave();
       refreshHourTotals(sheetId, entry.personId);
-      renderObjectDays();
     }
     async function saveTimesheet() {
       const sheet = getSheet(activeSheetId);
@@ -4465,7 +4479,6 @@
       if (hoursCell) hoursCell.textContent = rowHours.toFixed(2);
       if (payrollCell) payrollCell.textContent = money(payroll, person?.currency);
       refreshHoursFooter(sheet);
-      refreshDependentViews();
     }
     function selectHourCell(input, event = {}) {
       const row = num(input.dataset.row);
@@ -4644,7 +4657,6 @@
       }
       saveState();
       touchedPeople.forEach(personId => refreshHourTotals(sheet.id, personId));
-      renderObjectDays();
       paintHourSelection();
     }
     async function copyHoursSelection(event) {
@@ -4702,7 +4714,6 @@
       });
       saveState();
       touchedPeople.forEach(personId => refreshHourTotals(sheet.id, personId));
-      renderObjectDays();
       const endRow = startRow + grid.length - 1;
       const endCol = startCol + Math.max(...grid.map(row => row.length)) - 1;
       hourSelection = { anchor: { row: startRow, col: startCol }, focus: { row: endRow, col: endCol } };
@@ -5085,6 +5096,9 @@ ${worksheets}
       if (!button) return;
       document.querySelectorAll('nav button').forEach(item => item.classList.toggle('active', item === button));
       document.querySelectorAll('.view').forEach(view => view.classList.toggle('active', view.id === button.dataset.view));
+      const refresh = { dashboard: renderDashboard, people: renderPeople, projects: renderProjects,
+        objectDays: renderObjectDays, invoices: renderInvoices, payroll: renderPayroll, settlements: renderSettlements };
+      refresh[button.dataset.view]?.();
     });
     byId('dashboardMonth').addEventListener('change', renderDashboard);
     byId('dashboardProject').addEventListener('change', renderDashboard);
