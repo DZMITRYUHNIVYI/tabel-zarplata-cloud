@@ -1,5 +1,7 @@
 "use strict";
 
+if (window.self !== window.top) document.documentElement.classList.add('embedded');
+
 const main = document.querySelector("#main");
 const notice = document.querySelector("#notice");
 const labels = {

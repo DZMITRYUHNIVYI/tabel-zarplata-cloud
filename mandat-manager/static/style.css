@@ -95,3 +95,17 @@ details[open] summary { margin-bottom: 10px; }
 #ai-progress, .paging { margin-top: 12px; }
 .tablewrap td { overflow-wrap: anywhere; }
 @media (max-width: 560px) { #ai-filter { grid-template-columns: 1fr; } }
+.embedded {
+  --ink: #12262a;
+  --muted: #45605f;
+  --border: #cbd9d5;
+  --blue: #13634f;
+  --radius: 6px;
+  background: #f4f7f6;
+}
+.embedded .brand { display: none; }
+.embedded .shell { max-width: none; padding-inline: 12px; }
+.embedded .topline { min-height: 48px; padding-block: 4px; }
+.embedded main { padding-block: 16px 24px; }
+.embedded nav a[aria-current="page"]:not(.primary) { background: #e4f0eb; color: #13634f; }
+.embedded .primary:hover { background: #0e4d3d; }

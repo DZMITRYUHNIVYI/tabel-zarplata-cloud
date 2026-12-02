@@ -36,7 +36,7 @@
       try {
         const response = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: password.value }) });
         password.value = '';
-        if (response.ok) location.replace('/');
+        if (response.ok) location.replace(location.hash === '#mandates' ? '/#mandates' : '/');
         else error.textContent = response.status === 503 ? 'Вход ещё не настроен владельцем.' : 'Не удалось войти. Проверьте пароль или попробуйте позже.';
       } catch { error.textContent = 'Сервер недоступен. Попробуйте позже.'; }
     });

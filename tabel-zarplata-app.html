@@ -1736,10 +1736,9 @@
       </div>
     </section>
     <section id="mandates" class="view">
-      <div class="panel">
-        <div class="panel-head"><h2>Mandat Manager</h2><button type="button" class="primary" id="openMandatManager">Открыть Mandat Manager</button></div>
-        <iframe id="mandatManagerFrame" title="Mandat Manager" hidden style="width:100%;height:78vh;border:0"></iframe>
-      </div>
+      <iframe id="mandatManagerFrame" title="Мандаты" style="display:block;width:100%;height:82vh;border:0"></iframe>
+      <details style="margin-top:14px">
+        <summary>Прежние записи мандатов</summary>
       <div class="panel">
         <div class="panel-head">
           <h2>Мандаты</h2>
@@ -1774,6 +1773,7 @@
           <div class="panel-body"><div class="table-wrap"><table id="mandatesTable"></table></div></div>
         </div>
       </div>
+      </details>
     </section>
     <section id="payroll" class="view">
       <div class="panel">
@@ -5253,7 +5253,7 @@ ${worksheets}
       document.querySelectorAll('nav button').forEach(item => item.classList.toggle('active', item === button));
       document.querySelectorAll('.view').forEach(view => view.classList.toggle('active', view.id === button.dataset.view));
       const refresh = { dashboard: renderDashboard, people: renderPeople, projects: renderProjects,
-        objectDays: renderObjectDays, invoices: renderInvoices, payroll: renderPayroll, settlements: renderSettlements };
+        objectDays: renderObjectDays, invoices: renderInvoices, mandates: openMandates, payroll: renderPayroll, settlements: renderSettlements };
       refresh[button.dataset.view]?.();
       if (button.dataset.view === 'access') {
         const url = new URL('/viewer-admin', CLOUD_API);
@@ -5299,17 +5299,15 @@ ${worksheets}
     byId('addInvoiceBtn').addEventListener('click', addInvoice);
     byId('addMandateBtn').addEventListener('click', addMandate);
     byId('mandateSearch').addEventListener('input', renderMandates);
-    byId('openMandatManager').addEventListener('click', () => {
+    function openMandates() {
       const url = new URL('/mandat-manager/', CLOUD_API);
       if (url.origin !== location.origin) {
-        window.open(url.href, '_blank', 'noopener');
+        location.assign(new URL('/#mandates', url).href);
         return;
       }
       const frame = byId('mandatManagerFrame');
-      frame.hidden = !frame.hidden;
-      if (!frame.hidden && !frame.hasAttribute('src')) frame.src = url.href;
-      byId('openMandatManager').textContent = frame.hidden ? 'Открыть Mandat Manager' : 'Свернуть Mandat Manager';
-    });
+      if (!frame.hasAttribute('src')) frame.src = url.href;
+    }
     byId('mandateFilter').addEventListener('change', renderMandates);
     byId('mandateImportInput').addEventListener('change', event => {
       importMandatesCsv(event.target.files?.[0]);
@@ -5690,6 +5688,7 @@ ${worksheets}
       const initialSheet = getSheet(activeSheetId);
       if (initialSheet) mobileWeekIndex = preferredMobileWeekIndex(sheetMonth(initialSheet));
       render({ skipSave: true });
+      if (location.hash === '#mandates') document.querySelector('button[data-view="mandates"]')?.click();
     }
     initApp();
   </script>
