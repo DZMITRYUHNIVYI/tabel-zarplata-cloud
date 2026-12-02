@@ -2443,18 +2443,21 @@
       const rosterMonth = byId('activeRosterMonth');
       if (!rosterMonth.value) rosterMonth.value = state.timesheets.map(sheetMonth).sort().at(-1) || today().slice(0, 7);
       const filter = (byId('peopleFilter')?.value || '').trim().toLowerCase();
-      const filteredPeople = state.people.filter(person => {
-        const lastProject = lastProjectForPerson(person.id);
-        return !filter || [person.name, person.legalEntity, currentHrAssignment(person)?.entity, person.bankAccount, accountOwnerName(person), lastProject].join(' ').toLowerCase().includes(filter);
-      });
-      byId('peopleTable').innerHTML = table(['Имя', 'Юр. лицо', 'Последний объект', 'Ставка', 'Счет', 'Владелец', 'Часы', 'Начислено', ''], filteredPeople.map(person => {
-        const totals = payrollRows().filter(row => row.personId === person.id).reduce((acc, row) => {
-          acc.hours += row.hours;
-          acc.payroll += row.payroll;
-          return acc;
-        }, { hours: 0, payroll: 0 });
+      const totalsByPerson = new Map();
+      for (const row of payrollRows()) {
+        const totals = totalsByPerson.get(row.personId) || { hours: 0, payroll: 0 };
+        totals.hours += row.hours;
+        totals.payroll += row.payroll;
+        totalsByPerson.set(row.personId, totals);
+      }
+      const filteredPeople = state.people.flatMap(person => {
         const lastProject = lastProjectForPerson(person.id);
         const hr = currentHrAssignment(person);
+        return !filter || [person.name, person.legalEntity, hr?.entity, person.bankAccount, accountOwnerName(person), lastProject].join(' ').toLowerCase().includes(filter)
+          ? [{ person, lastProject, hr }] : [];
+      });
+      byId('peopleTable').innerHTML = table(['Имя', 'Юр. лицо', 'Последний объект', 'Ставка', 'Счет', 'Владелец', 'Часы', 'Начислено', ''], filteredPeople.map(({ person, lastProject, hr }) => {
+        const totals = totalsByPerson.get(person.id) || { hours: 0, payroll: 0 };
         return [
           `<input class="inline-input name" data-person-field="name" data-person-id="${person.id}" value="${escapeHtml(person.name)}">`,
           `<select class="inline-input" data-person-field="legalEntity" data-person-id="${person.id}">${legalEntities.map(entity => `<option value="${escapeHtml(entity)}" ${entity === person.legalEntity ? 'selected' : ''}>${escapeHtml(entity)}</option>`).join('')}</select>${hr ? `<div class="small">По кадрам: ${escapeHtml(hr.entity)} · с ${escapeHtml(hr.effective)}</div>` : ''}`,
@@ -4205,7 +4208,9 @@
       }
       return { matches, unresolved };
     }
-    function reviewHrAssignments(apply = false) {
+    let hrSaving = false;
+    async function reviewHrAssignments(apply = false) {
+      if (hrSaving) return;
       const entity = byId('hrEntity').value;
       const effective = byId('hrEffective').value;
       const result = byId('hrResult');
@@ -4213,17 +4218,36 @@
       const valid = legalEntities.includes(entity) && /^\d{4}-\d{2}-\d{2}$/.test(effective) && matches.length > 0;
       byId('hrApply').disabled = !valid;
       const summary = [
+        `${entity} · с ${effective || 'не указано'}. Зарплатное юрлицо не изменится.`,
         `Совпадения: ${matches.length}`, ...matches.map(person => person.name),
         `Требуют проверки: ${unresolved.length}`, ...unresolved
       ].join('\n');
       result.textContent = summary;
-      if (!apply || !valid || !confirm(`Назначить ${entity} с ${effective}? Сотрудников: ${matches.length}. Зарплатное юрлицо останется прежним.`)) return;
-      for (const person of matches) {
-        person.hrAssignments = [...(person.hrAssignments || []).filter(item => item.effective !== effective), { effective, entity }];
+      if (!apply || !valid) return;
+      if (isCloudMode && !cloudReady) {
+        result.textContent = 'Нет соединения с сервером. Назначения не изменены.\n' + summary;
+        return;
       }
-      render();
-      result.textContent = 'Применено.\n' + summary;
-      byId('hrApply').disabled = true;
+      hrSaving = true;
+      const controls = ['hrNames', 'hrEntity', 'hrEffective', 'hrPreview', 'hrApply'].map(byId);
+      controls.forEach(control => { control.disabled = true; });
+      result.textContent = 'Сохраняем назначения…\n' + summary;
+      try {
+        for (const person of matches) {
+          person.hrAssignments = [...(person.hrAssignments || []).filter(item => item.effective !== effective), { effective, entity }];
+        }
+        saveLocalState();
+        if (isCloudMode) clearTimeout(cloudSaveTimer);
+        const saved = !isCloudMode || await saveCloudState();
+        renderPeople();
+        result.textContent = (saved ? (isCloudMode ? 'Сохранено на сервере.' : 'Сохранено локально.')
+          : 'Сервер не подтвердил сохранение. Проверьте кадровые назначения перед повтором.') + '\n' + summary;
+      } catch {
+        result.textContent = 'Не удалось завершить сохранение. Проверьте назначения перед повтором.\n' + summary;
+      } finally {
+        hrSaving = false;
+        controls.slice(0, -1).forEach(control => { control.disabled = false; });
+      }
     }
     function addPerson() {
       const name = byId('personName').value.trim();
