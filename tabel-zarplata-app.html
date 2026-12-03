@@ -2176,15 +2176,30 @@
       handlingCloudConflict = true;
       clearTimeout(cloudSaveTimer);
       backupLocalState();
+      const currentItem = result.current?.telegram?.inbox?.find(item => item.id === activeInboxReviewId);
+      const preserveReview = Boolean(currentItem?.kind === 'timesheet' && !['applied', 'rejected'].includes(currentItem.status) &&
+        !currentItem.hiddenAt && byId('reviewHoursEditor') && byId('inbox').classList.contains('active'));
       if (result.current) {
         state = normalizeState(result.current);
         cloudBase = JSON.parse(JSON.stringify(state));
         serverRevision = result.current._serverRevision || result.revision || serverRevision;
         activeSheetId = getSheet(activeSheetId) ? activeSheetId : state.timesheets[0]?.id || null;
         saveLocalState();
-        render({ skipSave: true });
+        render({ skipSave: true, preserveReview });
       }
       handlingCloudConflict = false;
+      if (preserveReview) {
+        const editor = byId('reviewHoursEditor');
+        let notice = byId('reviewSaveConflict');
+        if (!notice) {
+          notice = document.createElement('p');
+          notice.id = 'reviewSaveConflict';
+          notice.setAttribute('role', 'alert');
+          editor.before(notice);
+        }
+        notice.textContent = 'Сервер не сохранил последние изменения справочников. Введённые часы сохранены в открытой проверке. Перед внесением проверьте объект и сотрудников.';
+        return;
+      }
       alert('Не удалось безопасно объединить изменения. Открыта актуальная версия с сервера; локальная копия сохранена. Проверьте изменённую запись перед повторным сохранением.');
     }
     async function pushLocalStateToCloud() {
@@ -2353,7 +2368,7 @@
       renderMonthlyHours();
       renderEmployeeReport();
       renderSettlements();
-      renderInbox();
+      renderInbox(options.preserveReview);
     }
     function renderSelects() {
       const selectedValues = {};
@@ -3515,6 +3530,7 @@
             <form data-review-create="person" class="form-grid">
               <label>ФИО<input name="name" required maxlength="200"></label>
               <label>Ставка, в час<input name="rate" type="number" min="0" step="0.01"></label>
+              <label>Номер счёта / IBAN<input name="bankAccount" maxlength="120" spellcheck="false"></label>
               <label>Юридическое лицо<select name="entity">${legalEntities.map(entity => `<option value="${escapeHtml(entity)}" ${entity === 'НЕ ОФОРМЛЕН' ? 'selected' : ''}>${escapeHtml(entity)}</option>`).join('')}</select></label>
               <label>Месяц<select name="month" required></select></label>
               <div><button type="submit">Создать и добавить в табель</button></div>
@@ -3714,7 +3730,7 @@
         return;
       }
       if (!collectReviewHours(true)) return;
-      const person = { id: uid(), name, rate, currency: '€', legalEntity: entity, bankAccount: '',
+      const person = { id: uid(), name, rate, currency: '€', legalEntity: entity, bankAccount: String(fields.get('bankAccount') || '').trim(),
         accountOwnerType: 'self', accountOwnerName: '', notes: '' };
       state.people.push(person);
       const rows = reviewMonthEntries[month];
