@@ -10,6 +10,7 @@ const { shouldKeepTelegramMessage } = require('./telegram-noise');
 const { expandSharedTimesheet } = require('./shared-timesheet');
 const { timesheetPhotoViews } = require('./timesheet-photo');
 const { parseRussoReaction } = require('./russo-reactions');
+const { planRussoSettlement } = require('./russo-settlement');
 const { buildBackup, inspectBackup } = require('./backup-bundle');
 
 const portArg = process.argv.find(arg => arg.startsWith('--port='));
@@ -27,6 +28,7 @@ const MAX_BODY_SIZE = 500 * 1024 * 1024;
 const HISTORY_KEEP = 500;
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 const TELEGRAM_WEBHOOK_SECRET = process.env.TELEGRAM_WEBHOOK_SECRET || '';
+const RUSSO_APPROVERS = new Set(String(process.env.RUSSO_APPROVER_IDS || '').split(/[\s,]+/).filter(id => /^\d+$/.test(id)));
 const PUBLIC_BASE_URL = String(process.env.PUBLIC_BASE_URL || '').replace(/\/$/, '');
 const REQUIRE_OWNER_AUTH = process.env.REQUIRE_OWNER_AUTH === '1';
 const ownerAuth = createOwnerAuth({ passwordHash: process.env.OWNER_PASSWORD_HASH, secureCookie: process.env.OWNER_INSECURE_LOCAL_COOKIE !== '1' });
@@ -1226,6 +1228,16 @@ function messageKind(state, chatId) {
 }
 
 function appendTelegramIncoming(update) {
+  if (update.edited_message || update.edited_channel_post) {
+    const message = update.edited_message || update.edited_channel_post;
+    const current = readState().state;
+    const original = current?.telegram?.inbox?.find(item => item.kind === 'russo' && !item.reaction &&
+      String(item.source?.chatId) === String(message.chat?.id) && String(item.source?.messageId) === String(message.message_id));
+    if (!original) return { ignored: true };
+    original.source.edited = true;
+    writeSystemState(current);
+    return { ignored: true };
+  }
   if (update.message_reaction) {
     const current = readState().state;
     if (!current) return { ignored: true };
@@ -1234,12 +1246,28 @@ function appendTelegramIncoming(update) {
     if (!reaction) return { ignored: true };
     current.telegram.inbox = Array.isArray(current.telegram.inbox) ? current.telegram.inbox : [];
     if (current.telegram.inbox.some(item => item.source?.updateId === reaction.updateId)) return { duplicate: true };
+    const original = current.telegram.inbox.find(item => item.kind === 'russo' && !item.reaction &&
+      String(item.source?.chatId) === reaction.chatId && String(item.source?.messageId) === String(reaction.messageId));
+    let plan = { status: 'needs_review', reason: 'Исходный расчёт РУСО не найден или был изменён.' };
+    if (reaction.action !== 'thumb_added') plan.reason = 'Реакция снята. Оплата автоматически не отменяется.';
+    else if (!RUSSO_APPROVERS.has(reaction.actorId)) plan.reason = 'Подтверждающий не входит в список РУСО.';
+    else if (original?.source?.sentAt && !original.source.edited && !original.source.fileId && !original.source.localFile) {
+      plan = planRussoSettlement(current, original);
+    }
+    if (plan.status === 'applied') {
+      current.settlements ||= [];
+      const date = (reaction.occurredAt || new Date().toISOString()).slice(0, 10);
+      for (const row of plan.rows) current.settlements.push({ ...row, id: randomUUID(), paidAt: date, settledAt: date,
+        source: 'Russo', sourceChatId: reaction.chatId, sourceMessageId: reaction.messageId });
+      original.status = 'applied';
+      original.ai = { summary: plan.reason };
+    }
     const record = {
-      id: `tg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, kind: 'russo', status: 'received',
+      id: `tg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, kind: 'russo', status: plan.status,
       receivedAt: new Date().toISOString(),
       source: { updateId: reaction.updateId, chatId: reaction.chatId, chatTitle: 'Russo', messageId: reaction.messageId, senderId: reaction.actorId,
         caption: reaction.action === 'thumb_added' ? 'Реакция на заявку: требуется сверка выплаты' : 'Реакция на заявку снята: требуется сверка' },
-      reaction, ai: {}
+      reaction, ai: { summary: plan.reason }
     };
     current.telegram.inbox.unshift(record);
     writeSystemState(current);
@@ -1273,6 +1301,8 @@ function appendTelegramIncoming(update) {
       chatId: String(message.chat.id),
       chatTitle: message.chat.title || message.chat.username || 'Telegram',
       messageId: message.message_id,
+      sentAt: Number.isSafeInteger(message.date) && message.date > 0 && message.date <= 8640000000000
+        ? new Date(message.date * 1000).toISOString() : undefined,
       senderId: String(message.from?.id || ''),
       senderName: [message.from?.first_name, message.from?.last_name].filter(Boolean).join(' '),
       caption,
@@ -1298,7 +1328,7 @@ async function registerTelegramWebhook() {
       body: JSON.stringify({
         url: webhookUrl,
         secret_token: TELEGRAM_WEBHOOK_SECRET,
-        allowed_updates: ['message', 'channel_post', 'message_reaction']
+        allowed_updates: ['message', 'channel_post', 'edited_message', 'edited_channel_post', 'message_reaction']
       })
     });
     const result = await response.json();

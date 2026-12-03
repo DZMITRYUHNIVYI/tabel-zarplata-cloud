@@ -62,3 +62,17 @@ and optionally set `MANDAT_PYTHON` to its Python executable.
 
 Back up this data separately using Mandat Manager's «Резервная копия» command.
 The timesheet backup does not include the Mandat Manager database or originals.
+
+## Russo payment confirmations
+
+Only a new thumbs-up on an unedited, plain-text payroll report in a configured
+Russo chat can mark settlements. Set `RUSSO_APPROVER_IDS` to a comma-separated
+list of approved numeric Telegram user IDs. Leaving it unset disables automatic
+settlement. Anonymous and bot reactions never authorize a settlement.
+
+Post the standard payroll report. An explicit year in the month line is
+recommended (for example `НОЯБРЬ 2026` or `СЕНТЯБРЬ–НОЯБРЬ 2026`).
+Without a year, only the most recent occurrence at the time of the original
+message and within the previous five months is considered. Mismatches,
+unmatched recipients, adjustments, partially paid periods, and edited reports
+stay in the inbox for manual review. Removing a reaction cannot reverse a payment.

@@ -3454,7 +3454,7 @@
       if (item.status === 'duplicate') return 'Такой файл уже внесён. ИИ не запускался.';
       const draft = item.ai || {};
       if (item.kind === 'mandate') return draft.summary || 'Документ мандата ожидает сохранения';
-      if (item.kind === 'russo') return item.reaction ? 'Реакция сохранена; выплата автоматически не отмечена' : 'Обработка выплат Russo ещё не подключена';
+      if (item.kind === 'russo') return item.ai?.summary || 'Ожидает подтверждения в группе РУСО';
       if (item.kind === 'approval') return 'Сообщение группы подтверждений';
       if (item.kind === 'timesheet') {
         const project = getProject(draft.projectId);

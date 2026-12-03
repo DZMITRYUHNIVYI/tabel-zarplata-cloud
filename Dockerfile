@@ -12,6 +12,7 @@ RUN npm ci --omit=dev
 COPY timesheet-photo.js ./
 COPY viewer-access.js viewer.html viewer-admin.html ./
 COPY staff-access.js staff.html ./
+COPY russo-settlement.js ./
 COPY package.json tabel-server.js telegram-noise.js shared-timesheet.js russo-reactions.js owner-auth.js owner-login.html backup-bundle.js tabel-zarplata-app.html ./
 COPY data ./data
 ENV PORT=8765
