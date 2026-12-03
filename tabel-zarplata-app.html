@@ -1825,6 +1825,7 @@
           </div>
           <div class="payroll-report-title">Готовый расчёт</div>
           <div class="report-box" id="employeeReportBox"></div>
+          <section class="payroll-report-sources" id="payrollReportPayments" aria-label="Выплаты по расчёту" hidden></section>
           <section class="payroll-report-sources" id="payrollReportSources" aria-label="Табели в расчёте" hidden></section>
           <div class="mobile-payroll-breakdown" id="mobilePayrollBreakdown"></div>
         </div>
@@ -3103,15 +3104,14 @@
       if (!box) return;
       box.innerHTML = payrollReportHtml(printReportLines());
       renderPayrollReportSources();
+      renderPayrollReportPayments();
       const status = byId('copyPayrollStatus');
       if (status) status.textContent = '';
       renderMobilePayrollBreakdown();
     }
     function renderPayrollReportSources() {
       const container = byId('payrollReportSources');
-      const personId = byId('printReportPerson').value;
-      const projectId = byId('printReportProject').value;
-      const rows = personId || projectId ? payrollRows(monthFilter(personId ? { personId } : { projectId })) : [];
+      const rows = payrollReportRows();
       const sources = [...new Map(rows.filter(row => row.sheetId).map(row => [row.sheetId, row])).values()];
       const manualHours = rows.some(row => row.source === 'month');
       container.hidden = !sources.length && !manualHours;
@@ -3120,6 +3120,55 @@
           `<li><button type="button" class="entity-link" data-report-sheet="${escapeHtml(row.sheetId)}">${escapeHtml(row.projectName || 'Объект не указан')} · ${escapeHtml(row.periodLabel)}</button></li>`).join('')}</ul>` : '',
         manualHours ? '<p class="small muted">В расчёте также есть часы, внесённые вручную в разделе «Часы за месяц».</p>' : '',
       ].join('');
+    }
+    function payrollReportRows() {
+      const personId = byId('printReportPerson').value;
+      const projectId = byId('printReportProject').value;
+      return personId || projectId ? payrollRows(monthFilter(personId ? { personId } : { projectId })) : [];
+    }
+    function payrollReportPayments() {
+      const reportRows = payrollReportRows();
+      if (!reportRows.length) return [];
+      const month = reportMonth();
+      const settlements = new Map(settlementRows(month).map(row => [row.key, row]));
+      const people = new Map();
+      for (const row of reportRows) {
+        const key = settlementKey(month, row.projectId, row.personId);
+        const settlement = settlements.get(key);
+        if (!settlement) continue;
+        if (!people.has(row.personId)) people.set(row.personId, { id: row.personId, name: row.personName, items: new Map() });
+        people.get(row.personId).items.set(key, settlement);
+      }
+      return [...people.values()].map(({ id, name, items }) => {
+        const pending = [...items.values()].filter(item => !item.settled);
+        return { id, name, pending, total: items.size, needsReview: pending.some(item =>
+          item.payroll <= 0 || item.reimbursement || item.advanceDeduction || item.deductions?.length) };
+      }).sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+    }
+    function renderPayrollReportPayments() {
+      const container = byId('payrollReportPayments');
+      const people = payrollReportPayments();
+      container.hidden = !people.length;
+      container.innerHTML = people.length ? `<strong>Выплаты · ${escapeHtml(monthDisplay(reportMonth()))}</strong>
+        <div class="table-wrap"><table>${table(['Сотрудник', 'Оплачено объектов', ''], people.map(person => [
+          escapeHtml(person.name),
+          `${person.total - person.pending.length} из ${person.total}`,
+          !person.pending.length ? '<span class="status paid">Выплачено</span>' :
+            person.needsReview ? '<button type="button" class="entity-link" data-report-payment-review>Сверить во «Выплатах»</button>' :
+              `<button type="button" class="good" data-report-paid="${escapeHtml(person.id)}">${person.pending.length < person.total ? 'Отметить остаток выплаченным' : 'Отметить выплаченным'}</button>`
+        ]), '')}</table></div>` : '';
+    }
+    function markPayrollReportPaid(personId) {
+      const person = payrollReportPayments().find(item => item.id === personId);
+      if (!person?.pending.length || person.needsReview) return;
+      const projects = person.pending.map(item => item.projectName).join(', ');
+      if (!confirm(`Отметить выплату: ${person.name} · ${monthDisplay(reportMonth())}\n${projects}\n\nПодтвердите, только если деньги уже перечислены.`)) return;
+      for (const { month, projectId } of person.pending) {
+        state.settlements.push({ id: uid(), month, projectId, personId, paidAt: today(), settledAt: today() });
+      }
+      saveState();
+      renderSettlements();
+      renderPayrollReportPayments();
     }
     function settlementKey(month, projectId, personId) {
       return `${month}|${projectId}|${personId}`;
@@ -4034,6 +4083,7 @@
       }
       saveState();
       renderSettlements();
+      renderPayrollReportPayments();
     }
     function renderMobilePayrollBreakdown() {
       const container = byId('mobilePayrollBreakdown');
@@ -5716,6 +5766,14 @@ ${worksheets}
     byId('payrollReportSources').addEventListener('click', event => {
       const link = event.target.closest('[data-report-sheet]');
       if (link) openSheetForEditing(link.dataset.reportSheet);
+    });
+    byId('payrollReportPayments').addEventListener('click', event => {
+      const paid = event.target.closest('[data-report-paid]');
+      if (paid) return markPayrollReportPaid(paid.dataset.reportPaid);
+      if (event.target.closest('[data-report-payment-review]')) {
+        byId('settlementMonth').value = reportMonth();
+        document.querySelector('button[data-view="settlements"]')?.click();
+      }
     });
     byId('printPersonSearch').addEventListener('input', () => selectBySearch('printPersonSearch', 'printReportPerson', peopleAlphabetically(), person => person.name));
     byId('printProjectSearch').addEventListener('input', () => selectBySearch('printProjectSearch', 'printReportProject', projectsAlphabetically(), project => project.name));
