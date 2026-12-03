@@ -1784,7 +1784,12 @@
           <h2>Печатная форма</h2>
           <div class="payroll-print-top">
             <div><label>Месяц</label><input id="printReportMonth" type="month"></div>
-            <div><label>Быстрый поиск сотрудника</label><input id="printPersonSearch" placeholder="Начните вводить фамилию"><select id="printReportPerson" style="margin-top:5px"></select></div>
+            <div><details id="printPeoplePicker"><summary id="printPeopleLabel">Выбрать сотрудников</summary>
+              <input id="printPersonSearch" type="search" aria-label="Поиск сотрудников" placeholder="Имя или фамилия">
+              <label class="check-row"><input id="printPeopleWorkedOnly" type="checkbox"> Только с часами за месяц</label>
+              <div class="check-list" id="printPeopleList"></div>
+              <button type="button" id="clearPrintPeople">Снять выбор</button>
+            </details></div>
             <div><label>Быстрый поиск объекта</label><input id="printProjectSearch" placeholder="Начните вводить объект"><select id="printReportProject" style="margin-top:5px"></select></div>
             <div class="payroll-mobile-actions">
               <button class="good" id="copyPayrollReportBtn">Копировать расчёт</button>
@@ -1826,6 +1831,7 @@
           </div>
           <div class="payroll-report-title">Готовый расчёт</div>
           <div class="report-box" id="employeeReportBox"></div>
+          <p class="small muted" id="payrollReportNoHours" hidden></p>
           <section class="payroll-report-sources" id="payrollReportPayments" aria-label="Выплаты по расчёту" hidden></section>
           <section class="payroll-report-sources" id="payrollReportSources" aria-label="Табели в расчёте" hidden></section>
           <div class="mobile-payroll-breakdown" id="mobilePayrollBreakdown"></div>
@@ -2377,7 +2383,7 @@
     }
     function renderSelects() {
       const selectedValues = {};
-      ['dashboardProject', 'payrollProject', 'printReportProject', 'payrollPerson', 'printReportPerson', 'employeeReportPerson', 'monthlyPerson', 'monthlyProject', 'sheetProject', 'invoiceProject', 'mandatePerson'].forEach(id => {
+      ['dashboardProject', 'payrollProject', 'printReportProject', 'payrollPerson', 'employeeReportPerson', 'monthlyPerson', 'monthlyProject', 'sheetProject', 'invoiceProject', 'mandatePerson'].forEach(id => {
         selectedValues[id] = byId(id)?.value || '';
       });
       const projectOptions = projectsAlphabetically().map(project => `<option value="${project.id}">${escapeHtml(project.name)}</option>`).join('');
@@ -2389,13 +2395,28 @@
       const payrollPersonOptions = peopleAlphabetically().map(person => `<option value="${person.id}">${escapeHtml(person.name)}</option>`).join('');
       byId('payrollPerson').innerHTML = '<option value="">Все сотрудники</option>' + payrollPersonOptions;
       byId('employeeReportPerson').innerHTML = payrollPersonOptions;
-      byId('printReportPerson').innerHTML = '<option value="">По объекту</option>' + payrollPersonOptions;
       byId('monthlyPerson').innerHTML = personOptions || '<option value="">Нет сотрудников</option>';
       byId('mandatePerson').innerHTML = '<option value="">Не сопоставлен</option>' + payrollPersonOptions;
       byId('personLegalEntity').innerHTML = legalEntities.map(name => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join('');
       Object.entries(selectedValues).forEach(([id, value]) => {
         if (value && [...(byId(id)?.options || [])].some(option => option.value === value)) byId(id).value = value;
       });
+      renderPayrollPersonPicker();
+    }
+    const printPersonIds = new Set();
+    function renderPayrollPersonPicker() {
+      const roster = peopleAlphabetically();
+      const existing = new Set(roster.map(person => person.id));
+      for (const id of printPersonIds) if (!existing.has(id)) printPersonIds.delete(id);
+      const query = normalizedPersonName(byId('printPersonSearch').value);
+      const worked = byId('printPeopleWorkedOnly').checked
+        ? new Set(payrollRows(monthFilter()).map(row => row.personId)) : null;
+      const visible = roster.filter(person => (!worked || worked.has(person.id)) &&
+        normalizedPersonName(person.name).includes(query));
+      byId('printPeopleLabel').textContent = printPersonIds.size ? `Сотрудники · ${printPersonIds.size}` : 'Выбрать сотрудников';
+      byId('printPeopleList').innerHTML = visible.map(person =>
+        `<label class="check-row"><input type="checkbox" value="${escapeHtml(person.id)}" ${printPersonIds.has(person.id) ? 'checked' : ''}> ${escapeHtml(person.name)}</label>`).join('')
+        || '<span class="muted">Нет совпадений</span>';
     }
     function peopleAlphabetically() {
       return [...state.people].sort((a, b) =>
@@ -3104,6 +3125,11 @@
       const box = byId('employeeReportBox');
       if (!box) return;
       box.innerHTML = payrollReportHtml(printReportLines());
+      const noHours = byId('payrollReportNoHours');
+      const hasHours = new Set(payrollReportRows().map(row => row.personId));
+      const missing = peopleAlphabetically().filter(person => printPersonIds.has(person.id) && !hasHours.has(person.id));
+      noHours.hidden = !missing.length;
+      noHours.textContent = missing.length ? 'Без начислений за месяц: ' + missing.map(person => person.name).join(', ') : '';
       renderPayrollReportSources();
       renderPayrollReportPayments();
       const status = byId('copyPayrollStatus');
@@ -3123,9 +3149,9 @@
       ].join('');
     }
     function payrollReportRows() {
-      const personId = byId('printReportPerson').value;
       const projectId = byId('printReportProject').value;
-      return personId || projectId ? payrollRows(monthFilter(personId ? { personId } : { projectId })) : [];
+      if (printPersonIds.size) return payrollRows(monthFilter()).filter(row => printPersonIds.has(row.personId));
+      return projectId ? payrollRows(monthFilter({ projectId })) : [];
     }
     function payrollReportPayments() {
       const reportRows = payrollReportRows();
@@ -3151,9 +3177,10 @@
       const people = payrollReportPayments();
       container.hidden = !people.length;
       container.innerHTML = people.length ? `<strong>Выплаты · ${escapeHtml(monthDisplay(reportMonth()))}</strong>
-        <div class="table-wrap"><table>${table(['Сотрудник', 'Оплачено объектов', ''], people.map(person => [
+        <div class="table-wrap"><table>${table(['Сотрудник', 'Оплачено объектов', 'Расчёт', ''], people.map(person => [
           escapeHtml(person.name),
           `${person.total - person.pending.length} из ${person.total}`,
+          printPersonIds.size > 1 ? `<button type="button" class="entity-link" data-copy-person-report="${escapeHtml(person.id)}">Копировать</button>` : '',
           !person.pending.length ? '<span class="status paid">Выплачено</span>' :
             person.needsReview ? '<button type="button" class="entity-link" data-report-payment-review>Сверить во «Выплатах»</button>' :
               `<button type="button" class="good" data-report-paid="${escapeHtml(person.id)}">${person.pending.length < person.total ? 'Отметить остаток выплаченным' : 'Отметить выплаченным'}</button>`
@@ -4089,7 +4116,7 @@
     function renderMobilePayrollBreakdown() {
       const container = byId('mobilePayrollBreakdown');
       if (!container) return;
-      const personId = byId('printReportPerson')?.value;
+      const personId = printPersonIds.size === 1 ? [...printPersonIds][0] : '';
       const projectId = byId('printReportProject')?.value;
       let items = [];
       if (personId) {
@@ -4101,9 +4128,9 @@
           payroll: row.payroll,
           currency: getPerson(personId)?.currency
         }));
-      } else if (projectId) {
+      } else if (projectId || printPersonIds.size) {
         const groups = new Map();
-        payrollRows(monthFilter({ projectId })).forEach(row => {
+        payrollReportRows().forEach(row => {
           const current = groups.get(row.personId) || {
             name: row.personName,
             hours: 0,
@@ -4118,7 +4145,7 @@
         items = [...groups.values()].sort((a, b) => a.name.localeCompare(b.name));
       }
       if (!items.length) {
-        const message = personId || projectId
+        const message = printPersonIds.size || projectId
           ? 'За выбранный месяц часов пока нет'
           : 'Выберите сотрудника или объект';
         container.innerHTML = `<div class="mobile-payroll-empty">${message}</div>`;
@@ -4133,8 +4160,18 @@
       `).join('');
     }
     function printReportLines() {
-      const personId = byId('printReportPerson')?.value;
-      if (personId) return employeeReportLines(personId);
+      if (printPersonIds.size) {
+        const rows = payrollReportRows();
+        const grouped = new Map();
+        for (const row of rows) {
+          if (!grouped.has(row.personId)) grouped.set(row.personId, []);
+          grouped.get(row.personId).push(row);
+        }
+        const blocks = peopleAlphabetically().filter(person => grouped.has(person.id))
+          .map(person => employeeReportLines(person.id, grouped.get(person.id)));
+        return blocks.length ? blocks.flatMap((lines, index) => index ? ['', '', ...lines] : lines)
+          : ['Нет начислений за выбранный месяц.'];
+      }
       return projectReportLines(byId('printReportProject').value);
     }
     function payrollReportHtml(lines) {
@@ -4153,10 +4190,9 @@
       const month = reportMonth();
       return { from: monthStart(month), to: `${month}-${String(monthDayCount(month)).padStart(2, '0')}`, ...extra };
     }
-    function employeeReportLines(personId) {
+    function employeeReportLines(personId, rows = payrollRows(monthFilter({ personId }))) {
       const person = getPerson(personId);
       if (!person) return ['Выберите сотрудника.'];
-      const rows = payrollRows(monthFilter({ personId: person.id }));
       const byProject = aggregatePayrollByProject(rows);
       if (!byProject.length) return ['Нет начислений за выбранный месяц.'];
       const company = { company: person.legalEntity || 'V&V' };
@@ -4232,8 +4268,8 @@
       popup.focus();
       popup.print();
     }
-    async function copyPayrollReport() {
-      const lines = printReportLines();
+    async function copyPayrollReport(personId, button = byId('copyPayrollReportBtn')) {
+      const lines = personId ? employeeReportLines(personId) : printReportLines();
       const text = payrollReportPlainText(lines);
       if (lines.length < 2) {
         alert('Сначала выберите сотрудника или объект');
@@ -4275,7 +4311,6 @@
       const status = byId('copyPayrollStatus');
       if (copied) {
         if (status) status.textContent = 'Расчёт скопирован. Можно вставить его в сообщение.';
-        const button = byId('copyPayrollReportBtn');
         const originalText = button.textContent;
         button.textContent = 'Скопировано';
         window.setTimeout(() => {
@@ -5768,7 +5803,7 @@ ${worksheets}
     byId('pushLocalToCloudBtn').addEventListener('click', pushLocalStateToCloud);
     byId('printBtn').addEventListener('click', () => window.print());
     byId('printEmployeeReportBtn').addEventListener('click', printEmployeeReport);
-    byId('copyPayrollReportBtn').addEventListener('click', copyPayrollReport);
+    byId('copyPayrollReportBtn').addEventListener('click', () => copyPayrollReport());
     document.addEventListener('copy', event => {
       const selection = window.getSelection();
       const box = byId('employeeReportBox');
@@ -5787,6 +5822,8 @@ ${worksheets}
       if (link) openSheetForEditing(link.dataset.reportSheet);
     });
     byId('payrollReportPayments').addEventListener('click', event => {
+      const copy = event.target.closest('[data-copy-person-report]');
+      if (copy && printPersonIds.has(copy.dataset.copyPersonReport)) return copyPayrollReport(copy.dataset.copyPersonReport, copy);
       const paid = event.target.closest('[data-report-paid]');
       if (paid) return markPayrollReportPaid(paid.dataset.reportPaid);
       if (event.target.closest('[data-report-payment-review]')) {
@@ -5794,20 +5831,29 @@ ${worksheets}
         document.querySelector('button[data-view="settlements"]')?.click();
       }
     });
-    byId('printPersonSearch').addEventListener('input', () => selectBySearch('printPersonSearch', 'printReportPerson', peopleAlphabetically(), person => person.name));
-    byId('printProjectSearch').addEventListener('input', () => selectBySearch('printProjectSearch', 'printReportProject', projectsAlphabetically(), project => project.name));
-    byId('printReportMonth').addEventListener('change', renderEmployeeReport);
-    byId('printReportPerson').addEventListener('change', () => {
-      if (byId('printReportPerson').value) {
+    byId('printPersonSearch').addEventListener('input', renderPayrollPersonPicker);
+    byId('printPeopleWorkedOnly').addEventListener('change', renderPayrollPersonPicker);
+    byId('clearPrintPeople').addEventListener('click', () => {
+      printPersonIds.clear(); renderPayrollPersonPicker(); renderEmployeeReport();
+    });
+    byId('printPeopleList').addEventListener('change', event => {
+      const field = event.target.closest('input[type="checkbox"]');
+      if (!field) return;
+      if (field.checked) {
+        printPersonIds.add(field.value);
         byId('printReportProject').value = '';
         byId('printProjectSearch').value = '';
-      }
+      } else printPersonIds.delete(field.value);
+      byId('printPeopleLabel').textContent = printPersonIds.size ? `Сотрудники · ${printPersonIds.size}` : 'Выбрать сотрудников';
       renderEmployeeReport();
     });
+    byId('printProjectSearch').addEventListener('input', () => selectBySearch('printProjectSearch', 'printReportProject', projectsAlphabetically(), project => project.name));
+    byId('printReportMonth').addEventListener('change', () => { renderPayrollPersonPicker(); renderEmployeeReport(); });
     byId('printReportProject').addEventListener('change', () => {
       if (byId('printReportProject').value) {
-        byId('printReportPerson').value = '';
+        printPersonIds.clear();
         byId('printPersonSearch').value = '';
+        renderPayrollPersonPicker();
       }
       renderEmployeeReport();
     });
