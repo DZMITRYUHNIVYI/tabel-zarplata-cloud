@@ -4085,23 +4085,18 @@
       const rows = payrollRows(monthFilter({ personId: person.id }));
       const byProject = aggregatePayrollByProject(rows);
       if (!byProject.length) return ['Нет начислений за выбранный месяц.'];
-      const totals = rows.reduce((acc, row) => {
-        acc.hours += row.hours;
-        acc.payroll += row.payroll;
-        return acc;
-      }, { hours: 0, payroll: 0 });
       const company = { company: person.legalEntity || 'V&V' };
       const owner = accountOwnerName(person).toUpperCase();
       const currencyText = currencyWord(person.currency);
       const month = monthName(monthStart(reportMonth()));
-      const calculate = row => `${formatHours(row.hours)}*${formatRate(person.rate)} = ${formatAmount(row.payroll)} ${currencyText}`.trim();
-      const lines = byProject.flatMap((row, index) => {
-        return [...(index ? [''] : []), (row.projectName || 'Объект не указан').toUpperCase(),
-          ...(index ? [] : [month, company]), '', calculate(row)];
-      });
-      if (byProject.length > 1) lines.push('', 'ИТОГО: ' + calculate(totals));
-      lines.push('', owner, person.bankAccount || 'счет не указан');
-      return lines;
+      const multiple = byProject.length > 1;
+      const projects = byProject.map(row => (row.projectName || 'Объект не указан').toUpperCase()).join('/');
+      const projectHours = byProject.map(row => formatHours(row.hours)).join('+');
+      const hours = multiple ? `(${projectHours})` : projectHours;
+      const total = byProject.reduce((sum, row) => sum + row.payroll, 0);
+      const amount = formatAmount(multiple ? Math.round(total) : total);
+      const calculation = `${hours}*${formatRate(person.rate)} = ${amount} ${currencyText}`.trim();
+      return [projects, month, company, '', calculation, '', owner, person.bankAccount || 'счет не указан'];
     }
     function projectReportLines(projectId) {
       const project = getProject(projectId);
