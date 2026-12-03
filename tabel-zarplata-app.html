@@ -1784,12 +1784,11 @@
           <h2>Печатная форма</h2>
           <div class="payroll-print-top">
             <div><label>Месяц</label><input id="printReportMonth" type="month"></div>
-            <div><details id="printPeoplePicker"><summary id="printPeopleLabel">Выбрать сотрудников</summary>
+            <div><div class="toolbar" style="justify-content:flex-start;align-items:flex-start"><details id="printPeoplePicker"><summary id="printPeopleLabel">Выбрать сотрудников</summary>
               <input id="printPersonSearch" type="search" aria-label="Поиск сотрудников" placeholder="Имя или фамилия">
               <label class="check-row"><input id="printPeopleWorkedOnly" type="checkbox"> Только с часами за месяц</label>
               <div class="check-list" id="printPeopleList"></div>
-              <button type="button" id="clearPrintPeople">Снять выбор</button>
-            </details></div>
+            </details><button type="button" id="clearPrintPeople" disabled>Снять выбор</button></div></div>
             <div><label>Быстрый поиск объекта</label><input id="printProjectSearch" placeholder="Начните вводить объект"><select id="printReportProject" style="margin-top:5px"></select></div>
             <div class="payroll-mobile-actions">
               <button class="good" id="copyPayrollReportBtn">Копировать расчёт</button>
@@ -2414,6 +2413,7 @@
       const visible = roster.filter(person => (!worked || worked.has(person.id)) &&
         normalizedPersonName(person.name).includes(query));
       byId('printPeopleLabel').textContent = printPersonIds.size ? `Сотрудники · ${printPersonIds.size}` : 'Выбрать сотрудников';
+      byId('clearPrintPeople').disabled = !printPersonIds.size;
       byId('printPeopleList').innerHTML = visible.map(person =>
         `<label class="check-row"><input type="checkbox" value="${escapeHtml(person.id)}" ${printPersonIds.has(person.id) ? 'checked' : ''}> ${escapeHtml(person.name)}</label>`).join('')
         || '<span class="muted">Нет совпадений</span>';
@@ -5845,6 +5845,7 @@ ${worksheets}
         byId('printProjectSearch').value = '';
       } else printPersonIds.delete(field.value);
       byId('printPeopleLabel').textContent = printPersonIds.size ? `Сотрудники · ${printPersonIds.size}` : 'Выбрать сотрудников';
+      byId('clearPrintPeople').disabled = !printPersonIds.size;
       renderEmployeeReport();
     });
     byId('printProjectSearch').addEventListener('input', () => selectBySearch('printProjectSearch', 'printReportProject', projectsAlphabetically(), project => project.name));
