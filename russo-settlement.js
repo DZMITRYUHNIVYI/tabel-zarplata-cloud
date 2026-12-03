@@ -29,8 +29,10 @@ function paymentMonths(text, sentAt) {
 function planRussoSettlement(state, message) {
   const review = reason => ({ status: 'needs_review', reason });
   const lines = String(message?.source?.caption || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-  if (lines.length !== 6) return review('Сообщение не в формате печатного расчёта.');
-  const [projectLine, monthLine, entity, formula, recipient, account] = lines;
+  if (lines.length !== 6 && lines.length !== 7) return review('Сообщение не в формате печатного расчёта.');
+  const [projectLine, monthLine, entity, formula] = lines;
+  const [recipient, account] = lines.slice(-2);
+  const employee = lines.length === 7 ? lines[4] : null;
   const months = paymentMonths(monthLine, message.source.sentAt);
   if (!months) return review('Месяц или год выплаты не определён однозначно.');
   const number = '[0-9]+(?:[.,][0-9]{1,2})?';
@@ -44,6 +46,7 @@ function planRussoSettlement(state, message) {
   const bank = accountKey(account);
   if (!/^(?:[A-Z]{2})?[0-9A-Z]{12,40}$/.test(bank)) return review('Нет номера счёта для сверки получателя.');
   const candidates = (state.people || []).filter(person => accountKey(person.bankAccount) === bank &&
+    (!employee || nameKey(person.name) === nameKey(employee)) &&
     nameKey(person.accountOwnerType === 'other' ? person.accountOwnerName : person.accountOwnerName || person.name) === nameKey(recipient));
   if (candidates.length !== 1) return review('ФИО получателя и счёт не определяют одного сотрудника.');
   const person = candidates[0];

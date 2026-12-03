@@ -4196,7 +4196,6 @@
       const byProject = aggregatePayrollByProject(rows);
       if (!byProject.length) return ['Нет начислений за выбранный месяц.'];
       const company = { company: person.legalEntity || 'V&V' };
-      const owner = accountOwnerName(person).toUpperCase();
       const currencyText = currencyWord(person.currency);
       const month = monthName(monthStart(reportMonth()));
       const multiple = byProject.length > 1;
@@ -4206,7 +4205,7 @@
       const total = byProject.reduce((sum, row) => sum + row.payroll, 0);
       const amount = formatAmount(multiple ? Math.round(total) : total);
       const calculation = `${hours}*${formatRate(person.rate)} = ${amount} ${currencyText}`.trim();
-      return [projects, month, company, '', calculation, '', owner, person.bankAccount || 'счет не указан'];
+      return [projects, month, company, '', calculation, '', ...payrollRecipientLines(person)];
     }
     function projectReportLines(projectId) {
       const project = getProject(projectId);
@@ -4233,8 +4232,7 @@
           const person = item.person;
           lines.push(`${formatHours(item.hours)}*${formatRate(item.rate)} = ${formatAmount(item.payroll)} ${currencyWord(item.currency)}`);
           lines.push('');
-          lines.push((accountOwnerName(person) || person?.name || '').toUpperCase());
-          lines.push(person?.bankAccount || 'счет не указан');
+          lines.push(...payrollRecipientLines(person));
           lines.push('');
         });
       });
@@ -4324,6 +4322,13 @@
     function accountOwnerName(person) {
       if (person.accountOwnerType === 'other') return person.accountOwnerName || 'не указан';
       return person.accountOwnerName || person.name;
+    }
+    function payrollRecipientLines(person) {
+      const employee = (person?.name || '').toUpperCase();
+      const owner = person ? (accountOwnerName(person) || person.name || '').toUpperCase() : '';
+      const bankAccount = person?.bankAccount || 'счет не указан';
+      return person?.accountOwnerType === 'other' && normalizedPersonName(employee) !== normalizedPersonName(owner)
+        ? [employee, '', owner, bankAccount] : [owner, bankAccount];
     }
     function accountOwnerLabel(person) {
       return person.accountOwnerType === 'other' ? `Владелец: ${accountOwnerName(person)}` : 'Счет сотрудника';
