@@ -7,9 +7,24 @@ body{background:#f4f7f6;color:#12262a;font:16px system-ui;margin:0}main{max-widt
 section,form{background:white;border:1px solid #cbd9d5;border-radius:6px;padding:14px;margin:14px 0}
 input,select,button{font:inherit;padding:8px}select,output{display:block;width:100%;box-sizing:border-box;margin:8px 0}
 output{overflow-wrap:anywhere;font-family:monospace}fieldset{border:1px solid #cbd9d5;margin:12px 0}
-#projects{max-height:230px;overflow:auto}#projects label{display:block;padding:4px}li{margin:8px 0}li button{margin-left:8px}
+#projects,.project-list{max-height:230px;overflow:auto}#projects label,.project-list label{display:block;padding:4px}li{margin:8px 0}li button{margin-left:8px}
 </style></head><body><main>
-<a href="/">Назад в программу</a><h1>Доступ к табелям</h1>
+<a href="/" target="_top">Назад в программу</a><h1>Доступы администрации</h1>
+<p><a href="/staff" target="_blank" rel="noopener">Рабочий кабинет</a> · Вход через Telegram · Только просмотр</p>
+<p id="staffSetup" role="status"></p>
+<form id="staffForm">
+  <label for="staffName">Имя пользователя</label>
+  <input id="staffName" maxlength="120" required>
+  <fieldset><legend>Табели по объектам</legend><input id="staffSearch" type="search" aria-label="Поиск объектов" placeholder="Поиск объектов"><div id="staffProjects" class="project-list"></div></fieldset>
+  <p><label><input id="staffMandates" type="checkbox"> Просмотр мандатов</label></p>
+  <button id="staffSave">Добавить пользователя</button>
+  <button id="staffReset" type="button" hidden>Отменить редактирование</button>
+</form>
+<p id="staffStatus" role="status"></p>
+<section><h2>Пользователи администрации</h2><ul id="staffGrants"></ul>
+<div id="staffInvite" hidden><label for="staffInviteValue">Одноразовое приглашение</label> <input id="staffInviteValue" readonly>
+<button id="staffCopy" type="button">Копировать приглашение</button></div></section>
+<details hidden id="legacyAccess"><summary>Прежние доступы сотрудников</summary>
 <p>Режим: только просмотр своих часов. <a href="/view" target="_blank" rel="noopener">Мои табели</a>
 <button type="button" id="copyLink">Копировать ссылку</button></p>
 <form id="grant"><label for="person">Сотрудник</label><select required id="person"></select>
@@ -18,7 +33,7 @@ output{overflow-wrap:anywhere;font-family:monospace}fieldset{border:1px solid #c
 <button id="rotateKey" type="button" hidden>Выдать новый ключ</button></form>
 <section id="issued" hidden><strong>Персональный ключ</strong><output id="result"></output>
 <button id="copy">Копировать ключ</button></section>
-<p id="status" role="status"></p><section><h2>Выданные доступы</h2><ul id="grants"></ul></section>
+<p id="status" role="status"></p><section><h2>Выданные доступы</h2><ul id="grants"></ul></section></details>
 </main><script>
 const el = id => document.getElementById(id);
 let grantsByPerson = new Map();
@@ -32,7 +47,9 @@ async function api(input) {
   return response.json();
 }
 async function load() {
-  const { people, projects, grants } = await api();
+  const { people, projects, grants, enabled } = await api();
+  el('legacyAccess').hidden = !enabled;
+  if (!enabled) return;
   grantsByPerson = new Map(grants.map(grant => [grant.personId, grant]));
   const byName = (a,b) => String(a.name).localeCompare(String(b.name), 'ru');
   const current = el('person').value;
@@ -123,4 +140,95 @@ el('copy').addEventListener('click', async () => {
   catch { el('status').textContent = 'Выделите ключ и скопируйте вручную.'; }
 });
 load().catch(failure);
+let staffEditing = null;
+let staffBusy = false;
+let staffProjects = [];
+async function staffApi(input) {
+  const response = await fetch('/api/staff-admin', input ? {
+    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(input)
+  } : {});
+  if (!response.ok) throw Error();
+  return response.json();
+}
+function staffForm(grant) {
+  staffEditing = grant?.id || null;
+  el('staffName').value = grant?.name || '';
+  el('staffMandates').checked = grant?.mandates || false;
+  el('staffSearch').value = '';
+  const allowed = new Set(grant?.projectIds || []);
+  el('staffProjects').replaceChildren(...staffProjects.map(project => {
+    const label = node('label', '');
+    const box = document.createElement('input');
+    box.type = 'checkbox'; box.value = project.id; box.checked = allowed.has(project.id);
+    label.append(box, ' ' + project.name);
+    return label;
+  }));
+  el('staffSave').textContent = grant ? 'Сохранить настройки' : 'Добавить пользователя';
+  el('staffReset').hidden = !grant;
+}
+function staffMessage(message) { el('staffStatus').textContent = message; }
+async function staffAction(action) {
+  if (staffBusy) return;
+  staffBusy = true;
+  try { await action(); }
+  catch { staffMessage('Не удалось сохранить настройки. Проверьте доступ и выбранные права.'); }
+  finally { staffBusy = false; }
+}
+async function loadStaff() {
+  const {projects, grants, enabled} = await staffApi();
+  staffProjects = projects.sort((a,b) => String(a.name).localeCompare(String(b.name), 'ru'));
+  el('staffSetup').textContent = enabled ? '' : 'Вход через Telegram ещё не подключён на сервере.';
+  staffForm(grants.find(grant => grant.id === staffEditing));
+  el('staffGrants').replaceChildren(...grants.map(grant => {
+    const row = node('li', grant.name + ' · ' + (grant.linked ? 'Telegram привязан' : 'Ожидает привязки') + ' · Объектов: ' +
+      grant.projectIds.length + (grant.mandates ? ' · Мандаты' : ''));
+    const edit = node('button', 'Настроить');
+    edit.addEventListener('click', () => { if (!staffBusy) { staffForm(grant); el('staffName').focus(); } });
+    const revoke = node('button', 'Отозвать');
+    revoke.addEventListener('click', () => {
+      if (staffBusy || !confirm('Отозвать доступ и завершить активные сеансы?')) return;
+      return staffAction(async () => {
+        await staffApi({action:'revoke',id:grant.id}); clearStaffInvite(); await loadStaff(); staffMessage('Доступ отозван.');
+      });
+    });
+    row.append(edit);
+    if (!grant.linked) {
+      const invite = node('button', 'Создать приглашение');
+      invite.disabled = !enabled;
+      invite.addEventListener('click', () => staffAction(async () => {
+        const {invitation} = await staffApi({action:'invite',id:grant.id});
+        el('staffInviteValue').value = invitation;
+        el('staffInvite').hidden = false;
+        staffMessage('Приглашение действует 24 часа. Отправьте его получателю лично.');
+      }));
+      row.append(invite);
+    }
+    row.append(revoke);
+    return row;
+  }));
+  if (!grants.length) el('staffGrants').append(node('li','Пользователей пока нет.'));
+}
+function clearStaffInvite() { el('staffInviteValue').value = ''; el('staffInvite').hidden = true; }
+el('staffSearch').addEventListener('input', () => {
+  const query = el('staffSearch').value.trim().toLocaleLowerCase('ru');
+  el('staffProjects').querySelectorAll('label').forEach(label => {
+    label.style.display = label.textContent.toLocaleLowerCase('ru').includes(query) ? '' : 'none';
+  });
+});
+el('staffReset').addEventListener('click', () => { if (!staffBusy) staffForm(); });
+el('staffForm').addEventListener('submit', event => {
+  event.preventDefault();
+  const projectIds = [...el('staffProjects').querySelectorAll('input:checked')].map(box => box.value);
+  const mandates = el('staffMandates').checked;
+  if (!projectIds.length && !mandates) { staffMessage('Выберите объект или разрешите просмотр мандатов.'); return; }
+  return staffAction(async () => {
+    await staffApi({action:staffEditing ? 'update' : 'create', id:staffEditing, name:el('staffName').value, projectIds, mandates});
+    clearStaffInvite(); await loadStaff(); staffMessage('Настройки сохранены.');
+  });
+});
+el('staffCopy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(el('staffInviteValue').value); staffMessage('Приглашение скопировано.'); }
+  catch { el('staffInviteValue').select(); }
+});
+loadStaff().catch(() => staffMessage('Войдите как владелец, чтобы открыть настройки.'));
 </script></body></html>

@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Рабочий кабинет</title>
+<style>
+body{margin:0;color:#12262a;background:#f4f7f6;font:15px system-ui}
+main{max-width:1120px;margin:auto;padding:16px}
+header,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header h1{margin-right:auto}button{font:inherit;border:1px solid #76968f;background:white;color:inherit;padding:8px 12px;border-radius:5px;cursor:pointer}
+button[aria-pressed=true],#login{background:#13634f;color:white}
+details,article{background:white;border:1px solid #cbd9d5;border-radius:6px;margin:12px 0;padding:12px}
+summary{cursor:pointer;font-weight:650}.table{overflow:auto;margin-top:8px}
+table{border-collapse:collapse;min-width:100%;font-size:13px;text-align:right}
+th,td{border-bottom:1px solid #e1e9e6;padding:6px;white-space:nowrap}
+th:first-child{text-align:left}th{background:#f0f5f3}p{overflow-wrap:anywhere}
+[hidden]{display:none!important}
+</style></head>
+<body><main>
+<header><h1>Рабочий кабинет</h1><button id="logout" hidden>Выйти</button></header>
+<button id="login">Войти через Telegram</button><p id="status" role="status"></p>
+<nav id="tabs" aria-label="Разделы" hidden><button id="sheetsTab" aria-pressed="true">Табели</button><button id="mandatesTab" aria-pressed="false">Мандаты</button></nav>
+<section id="sheets" aria-label="Табели"></section><section id="mandates" aria-label="Мандаты" hidden></section>
+</main><script>
+const el = id => document.getElementById(id);
+function node(tag, value) { const result = document.createElement(tag); result.textContent = value; return result; }
+const dateFormat = new Intl.DateTimeFormat('ru', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+const number = new Intl.NumberFormat('ru');
+const payments = { unpaid:'Не оплачен', paid:'Оплачен', disputed:'Оспаривается' };
+const invite = location.hash.startsWith('#invite=') ? location.hash.slice(8) : '';
+if (location.hash === '#denied') el('status').textContent = 'Telegram не подтвердил вход или владелец не предоставил доступ.';
+if (location.hash) history.replaceState(null, '', location.pathname);
+function fillSheet(sheet) {
+  const detail = node('details', '');
+  detail.append(node('summary', sheet.project + ' · ' + dateFormat.format(new Date(sheet.month + '-01T00:00:00Z'))));
+  const wrap = node('div', ''); wrap.className = 'table';
+  const table = node('table', '');
+  const heading = table.createTHead().insertRow();
+  heading.append(node('th', 'Сотрудник'));
+  const days = new Date(Date.UTC(Number(sheet.month.slice(0,4)), Number(sheet.month.slice(5)), 0)).getUTCDate();
+  for (let day = 1; day <= days; day++) heading.append(node('th', day));
+  heading.append(node('th', 'Итого'));
+  const body = table.createTBody();
+  for (const employee of sheet.rows) {
+    const row = body.insertRow();
+    row.append(node('th', employee.name));
+    for (const hours of employee.hours) row.append(node('td', hours ? number.format(hours) : '–'));
+    row.append(node('td', number.format(employee.hours.reduce((sum, hours) => sum + hours, 0))));
+  }
+  wrap.append(table); detail.append(wrap); return detail;
+}
+function mandate(item) {
+  const detail = node('details', '');
+  detail.append(node('summary', [item.number, item.plate, item.city].filter(Boolean).join(' · ') || 'Мандат без номера'));
+  const fields = [['Водитель', item.driver_name || item.personName], ['Дата нарушения', item.violation],
+    ['Срок оплаты', item.deadline || item.due_date], ['Сумма', item.amount != null && item.amount !== '' ? [item.amount, item.currency].filter(Boolean).join(' ') : ''],
+    ['Оплата', payments[item.payment] || item.payment]];
+  fields.forEach(([label, value]) => { if (value) detail.append(node('p', label + ': ' + value)); });
+  return detail;
+}
+let legacyMandates;
+function switchTab(showMandates) {
+  el('sheets').hidden = showMandates; el('mandates').hidden = !showMandates;
+  el('sheetsTab').setAttribute('aria-pressed', String(!showMandates));
+  el('mandatesTab').setAttribute('aria-pressed', String(showMandates));
+}
+el('sheetsTab').addEventListener('click', () => switchTab(false));
+el('mandatesTab').addEventListener('click', async () => {
+  switchTab(true);
+  if (el('mandates').dataset.loaded) return;
+  el('mandates').dataset.loaded = '1';
+  el('mandates').replaceChildren(node('p', 'Загрузка…'));
+  try {
+    const response = await fetch('/staff/mandates/overview');
+    if (!response.ok) throw Error();
+    const { cases } = await response.json();
+    el('mandates').replaceChildren(...cases.map(item => mandate(item)), ...legacyMandates.map(item => mandate(item)));
+    if (!cases.length && !legacyMandates.length) el('mandates').append(node('p', 'Мандатов нет.'));
+  } catch {
+    delete el('mandates').dataset.loaded;
+    el('mandates').replaceChildren(node('p', 'Mandat Manager сейчас недоступен.'), ...legacyMandates.map(item => mandate(item)));
+  }
+});
+el('login').addEventListener('click', async () => {
+  el('login').disabled = true;
+  try {
+    const response = await fetch('/staff/auth/start', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({invite})
+    });
+    if (!response.ok) { el('status').textContent = await response.text(); return; }
+    location.assign((await response.json()).url);
+  } catch { el('status').textContent = 'Не удалось начать вход.'; }
+  finally { el('login').disabled = false; }
+});
+el('logout').addEventListener('click', async () => {
+  try {
+    const response = await fetch('/staff/auth/logout', {method:'POST'});
+    if (!response.ok) throw Error();
+    location.replace('/staff');
+  } catch { el('status').textContent = 'Не удалось выйти. Попробуйте ещё раз.'; }
+});
+async function load() {
+  const response = await fetch('/staff/data');
+  if (response.status === 401) return;
+  if (!response.ok) throw Error();
+  const data = await response.json();
+  el('login').hidden = true; el('logout').hidden = false;
+  el('status').textContent = data.name + ' · Только просмотр';
+  el('sheets').replaceChildren(...data.sheets.map(fillSheet));
+  if (!data.sheets.length) el('sheets').append(node('p', 'Нет табелей по разрешённым объектам.'));
+  if (Array.isArray(data.mandates)) { legacyMandates = data.mandates; el('tabs').hidden = false; }
+}
+load().catch(() => { el('status').textContent = 'Не удалось открыть рабочий кабинет.'; });
+</script></body></html>

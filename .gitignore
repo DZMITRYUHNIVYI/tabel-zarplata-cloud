@@ -2,6 +2,7 @@ data/tabel-state.backup.json
 data/tabel-state.tmp.json
 data/history/
 data/viewer-access.json*
+data/staff-access.json*
 data/mandat-manager/
 mandat-manager/__pycache__/
 mandat-manager/tests/__pycache__/

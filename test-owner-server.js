@@ -28,6 +28,10 @@ test('owner gate protects data, writes, files and leaves webhook protected separ
     assert.equal((await mode.json()).ownerLoginRequired, true);
     assert.equal((await fetch(`${base}/api/state`)).status, 401);
     assert.equal((await fetch(`${base}/api/backup`)).status, 401);
+    assert.equal((await fetch(`${base}/staff`)).status, 200);
+    assert.equal((await fetch(`${base}/staff/data`)).status, 401);
+    assert.equal((await fetch(`${base}/staff/mandates/overview`)).status, 401);
+    assert.equal((await fetch(`${base}/api/staff-admin`)).status, 401);
     assert.equal((await fetch(`${base}/api/telegram/source/test`)).status, 401);
     assert.equal((await fetch(`${base}/api/state`, { method: 'POST', headers: { origin: base, 'content-type': 'application/json' }, body: '{}' })).status, 401);
     assert.equal((await fetch(`${base}/api/login`, { method: 'POST', headers: { origin: 'https://elsewhere.invalid', 'content-type': 'application/json' }, body: JSON.stringify({ password: 'example-password' }) })).status, 403);
@@ -35,6 +39,7 @@ test('owner gate protects data, writes, files and leaves webhook protected separ
     const login = await fetch(`${base}/api/login`, { method: 'POST', headers: { origin: base, 'content-type': 'application/json' }, body: JSON.stringify({ password: 'example-password' }) });
     assert.equal(login.status, 200);
     const cookie = login.headers.get('set-cookie').split(';')[0];
+    assert.equal((await fetch(`${base}/api/staff-admin`, { headers: { cookie } })).status, 200);
     assert.equal((await fetch(`${base}/api/state`, { headers: { cookie } })).status, 200);
     const backup = await fetch(`${base}/api/backup`, { headers: { cookie } });
     assert.equal(backup.status, 200);
@@ -88,7 +93,7 @@ test('viewer can read only their own approved project rows and revocation takes 
   const child = spawn(process.execPath, ['tabel-server.js'], {
     cwd: __dirname, stdio: 'ignore',
     env: { ...process.env, HOST: '127.0.0.1', PORT: String(port), DATA_DIR: tmp, PUBLIC_BASE_URL: base,
-      REQUIRE_OWNER_AUTH: '1', OWNER_PASSWORD_HASH: hash, OWNER_INSECURE_LOCAL_COOKIE: '1', TELEGRAM_BOT_TOKEN: '' },
+      REQUIRE_OWNER_AUTH: '1', OWNER_PASSWORD_HASH: hash, OWNER_INSECURE_LOCAL_COOKIE: '1', TELEGRAM_BOT_TOKEN: '', ENABLE_LEGACY_EMPLOYEE_VIEWER: '1' },
   });
   const get = (route, cookie) => fetch(base + route, { headers: cookie ? { cookie } : {} });
   const post = (route, data, cookie, origin = base) => fetch(base + route, {

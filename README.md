@@ -6,7 +6,25 @@
 
 В Render добавляются секреты `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `OPENAI_API_KEY` и `PUBLIC_BASE_URL`. Их нельзя помещать в GitHub или отправлять в группы Telegram.
 
-## Read-only employee access
+## Read-only administration access
+
+- In BotFather, configure Telegram Login for the firm's bot with the callback
+  `<PUBLIC_BASE_URL>/staff/auth/callback` and the origin `<PUBLIC_BASE_URL>`.
+  Use the default RS256 signing algorithm.
+- Set `TELEGRAM_LOGIN_CLIENT_ID` and `TELEGRAM_LOGIN_CLIENT_SECRET` as private
+  Render environment variables. This does not use or replace the webhook token.
+- Sign in as owner, open «Доступы», create an administration profile and choose
+  projects and/or mandate viewing. Send the one-use invitation in private.
+  The recipient binds a verified Telegram account and later signs in at `/staff`.
+- Mandate permission grants read-only access to the mandate register for all
+  projects. It does not expose original documents, backups or editing.
+- Staff grants are private in `DATA_DIR/staff-access.json`; they are not included
+  in the timesheet application backup.
+
+## Legacy employee access
+
+Disabled by default, including previously issued employee keys. To explicitly
+enable the old mode, set `ENABLE_LEGACY_EMPLOYEE_VIEWER=1`.
 
 - Sign in as owner on the web app, then open `/viewer-admin`. Select one
   employee and the projects they may see. Send the resulting key privately and

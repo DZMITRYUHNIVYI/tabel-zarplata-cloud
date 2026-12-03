@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { createOwnerAuth } = require('./owner-auth');
 const { createViewerAccess, viewerTimesheets } = require('./viewer-access');
+const { createStaffAccess, staffData } = require('./staff-access');
 const { createMandatBridge } = require('./mandat-bridge');
 const { createHash, randomUUID } = require('node:crypto');
 const { shouldKeepTelegramMessage } = require('./telegram-noise');
@@ -30,6 +31,9 @@ const PUBLIC_BASE_URL = String(process.env.PUBLIC_BASE_URL || '').replace(/\/$/,
 const REQUIRE_OWNER_AUTH = process.env.REQUIRE_OWNER_AUTH === '1';
 const ownerAuth = createOwnerAuth({ passwordHash: process.env.OWNER_PASSWORD_HASH, secureCookie: process.env.OWNER_INSECURE_LOCAL_COOKIE !== '1' });
 const viewerAccess = createViewerAccess(DATA_DIR, process.env.OWNER_INSECURE_LOCAL_COOKIE !== '1');
+const staffAccess = createStaffAccess({ directory: DATA_DIR, baseUrl: PUBLIC_BASE_URL,
+  clientId: process.env.TELEGRAM_LOGIN_CLIENT_ID, clientSecret: process.env.TELEGRAM_LOGIN_CLIENT_SECRET,
+  secure: process.env.OWNER_INSECURE_LOCAL_COOKIE !== '1' });
 const mandatBridge = createMandatBridge(path.resolve(DATA_DIR, 'mandat-manager'));
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY || '';
 // Full vision model is materially more reliable on handwritten tables than the mini variant.
@@ -1332,7 +1336,52 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, `http://${req.headers.host}`);
     if (req.method === 'OPTIONS') return send(res, 204, '');
 
+    if (url.pathname === '/staff' || url.pathname.startsWith('/staff/')) {
+      if (!REQUIRE_OWNER_AUTH || !ownerAuth.configured) return send(res, 503, 'Staff access unavailable');
+      const redirect = (location, cookies) => {
+        res.writeHead(303, { Location: location, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
+          ...(cookies ? { 'Set-Cookie': cookies } : {}) });
+        return res.end();
+      };
+      if (req.method === 'POST' && req.headers.origin !== (PUBLIC_BASE_URL || `http://${req.headers.host}`)) {
+        return send(res, 403, 'Forbidden');
+      }
+      if (req.method === 'GET' && url.pathname === '/staff') {
+        res.setHeader('Referrer-Policy', 'no-referrer');
+        return serveFile(res, path.join(ROOT, 'staff.html'), 'text/html; charset=utf-8');
+      }
+      if (req.method === 'POST' && url.pathname === '/staff/auth/start') {
+        const { invite } = JSON.parse(await readBody(req, 4096));
+        if (!staffAccess.enabled) return send(res, 503, 'Вход через Telegram ещё не настроен.');
+        const flow = staffAccess.start(invite);
+        if (!flow) return send(res, 400, 'Приглашение недействительно или истекло.');
+        res.setHeader('Set-Cookie', flow.cookie);
+        return send(res, 200, JSON.stringify({ url: flow.url }), 'application/json; charset=utf-8');
+      }
+      if (req.method === 'GET' && url.pathname === '/staff/auth/callback') {
+        let cookies;
+        try { cookies = await staffAccess.finish(req, url.searchParams); } catch {}
+        return redirect(cookies ? '/staff' : '/staff#denied', cookies);
+      }
+      if (req.method === 'POST' && url.pathname === '/staff/auth/logout') {
+        res.setHeader('Set-Cookie', staffAccess.logout(req));
+        return send(res, 200, 'OK');
+      }
+      const grant = staffAccess.session(req);
+      if (!grant) return send(res, 401, 'Authentication required');
+      if (req.method === 'GET' && url.pathname === '/staff/data') {
+        return send(res, 200, JSON.stringify(staffData(readState().state, grant)), 'application/json; charset=utf-8');
+      }
+      if (req.method === 'GET' && url.pathname === '/staff/mandates/overview') {
+        if (!grant.mandates) return send(res, 403, 'Mandate access required');
+        try { return await mandatBridge.proxy(req, res, new URL('/mandat-manager/api/overview', 'http://localhost')); }
+        catch { return send(res, 503, 'Mandat Manager unavailable'); }
+      }
+      return send(res, 404, 'Not found');
+    }
+
     if (url.pathname === '/view' || url.pathname.startsWith('/api/viewer/')) {
+      if (process.env.ENABLE_LEGACY_EMPLOYEE_VIEWER !== '1') return send(res, 410, 'Доступ сотрудников отключён. Рабочий кабинет администрации: /staff');
       if (!REQUIRE_OWNER_AUTH || !ownerAuth.configured) return send(res, 503, 'Viewer access is unavailable');
       if (req.method === 'POST' && req.headers.origin !== (PUBLIC_BASE_URL || `http://${req.headers.host}`)) {
         return send(res, 403, 'Forbidden');
@@ -1415,6 +1464,18 @@ const server = http.createServer(async (req, res) => {
       catch { return send(res, 503, 'Модуль Mandat Manager не запущен.'); }
     }
 
+    if (url.pathname === '/api/staff-admin') {
+      if (!REQUIRE_OWNER_AUTH || !ownerAuth.configured || !ownerAuth.session(req)) return send(res, 403, 'Owner access required');
+      const projects = (readState().state?.projects || []).map(({ id, name }) => ({ id, name }));
+      if (req.method === 'GET') return send(res, 200, JSON.stringify({ projects, grants: staffAccess.list(), enabled: staffAccess.enabled }), 'application/json; charset=utf-8');
+      if (req.method === 'POST') {
+        const input = JSON.parse(await readBody(req, 65536));
+        const result = staffAccess.change(input, new Set(projects.map(project => project.id)));
+        return result ? send(res, 200, JSON.stringify(result), 'application/json; charset=utf-8') : send(res, 400, 'Invalid staff grant');
+      }
+      return send(res, 405, 'Method not allowed');
+    }
+
     if (url.pathname === '/viewer-admin' || url.pathname === '/api/viewer-admin') {
       if (!REQUIRE_OWNER_AUTH || !ownerAuth.configured || !ownerAuth.session(req)) return send(res, 403, 'Owner access required');
       if (req.method === 'GET' && url.pathname === '/viewer-admin') {
@@ -1423,9 +1484,11 @@ const server = http.createServer(async (req, res) => {
       const state = readState().state || {};
       if (req.method === 'GET' && url.pathname === '/api/viewer-admin') {
         const labels = items => (items || []).map(({ id, name }) => ({ id, name }));
-        return send(res, 200, JSON.stringify({ people: labels(state.people), projects: labels(state.projects), grants: viewerAccess.list() }), 'application/json; charset=utf-8');
+        return send(res, 200, JSON.stringify({ people: labels(state.people), projects: labels(state.projects), grants: viewerAccess.list(),
+          enabled: process.env.ENABLE_LEGACY_EMPLOYEE_VIEWER === '1' }), 'application/json; charset=utf-8');
       }
       if (req.method === 'POST' && url.pathname === '/api/viewer-admin') {
+        if (process.env.ENABLE_LEGACY_EMPLOYEE_VIEWER !== '1') return send(res, 410, 'Legacy employee access disabled');
         const input = JSON.parse(await readBody(req, 65536));
         if (input.action === 'revoke' && typeof input.id === 'string') {
           viewerAccess.revoke(input.id);
