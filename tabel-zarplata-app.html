@@ -751,6 +751,7 @@
       white-space: pre-wrap;
       font-size: 14px;
     }
+    .report-box p { margin: 0; min-height: 1.55em; }
     .report-actions {
       display: flex;
       gap: 8px;
@@ -4136,9 +4137,14 @@
       if (personId) return employeeReportLines(personId);
       return projectReportLines(byId('printReportProject').value);
     }
-    function payrollReportHtml(lines, separator = '\n') {
-      return lines.map(line => typeof line === 'string'
-        ? escapeHtml(line) : `<strong><u>${escapeHtml(line.company)}</u></strong>`).join(separator);
+    function payrollReportHtml(lines) {
+      return lines.map(line => {
+        const content = typeof line === 'string' ? escapeHtml(line) : `<strong><u>${escapeHtml(line.company)}</u></strong>`;
+        return `<p style="margin:0">${content || '<br>'}</p>`;
+      }).join('');
+    }
+    function payrollReportPlainText(lines) {
+      return lines.map(line => typeof line === 'string' ? line : line.company).join('\n');
     }
     function reportMonth() {
       return byId('printReportMonth')?.value || today().slice(0, 7);
@@ -4228,7 +4234,7 @@
     }
     async function copyPayrollReport() {
       const lines = printReportLines();
-      const text = lines.map(line => typeof line === 'string' ? line : line.company).join('\n').trim();
+      const text = payrollReportPlainText(lines);
       if (lines.length < 2) {
         alert('Сначала выберите сотрудника или объект');
         return;
@@ -4239,12 +4245,12 @@
           if (typeof ClipboardItem === 'function' && navigator.clipboard.write) {
             await navigator.clipboard.write([new ClipboardItem({
               'text/plain': new Blob([text], { type: 'text/plain' }),
-              'text/html': new Blob([payrollReportHtml(lines, '<br>')], { type: 'text/html' }),
+              'text/html': new Blob([payrollReportHtml(lines)], { type: 'text/html' }),
             })]);
           } else await navigator.clipboard.writeText(text);
           copied = true;
         } catch (error) {
-          copied = false;
+          try { await navigator.clipboard.writeText(text); copied = true; } catch {}
         }
       }
       if (!copied) {
@@ -5763,6 +5769,19 @@ ${worksheets}
     byId('printBtn').addEventListener('click', () => window.print());
     byId('printEmployeeReportBtn').addEventListener('click', printEmployeeReport);
     byId('copyPayrollReportBtn').addEventListener('click', copyPayrollReport);
+    document.addEventListener('copy', event => {
+      const selection = window.getSelection();
+      const box = byId('employeeReportBox');
+      if (!selection || selection.isCollapsed || !event.clipboardData ||
+          !box.contains(selection.anchorNode) || !box.contains(selection.focusNode)) return;
+      const lines = printReportLines();
+      const text = payrollReportPlainText(lines);
+      const compact = value => value.replace(/\s+/g, ' ').trim();
+      if (compact(selection.toString()) !== compact(text)) return;
+      event.preventDefault();
+      event.clipboardData.setData('text/plain', text);
+      event.clipboardData.setData('text/html', payrollReportHtml(lines));
+    });
     byId('payrollReportSources').addEventListener('click', event => {
       const link = event.target.closest('[data-report-sheet]');
       if (link) openSheetForEditing(link.dataset.reportSheet);
