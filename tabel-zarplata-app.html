@@ -3098,7 +3098,7 @@
     function renderEmployeeReport() {
       const box = byId('employeeReportBox');
       if (!box) return;
-      box.textContent = printReportText();
+      box.innerHTML = payrollReportHtml(printReportLines());
       const status = byId('copyPayrollStatus');
       if (status) status.textContent = '';
       renderMobilePayrollBreakdown();
@@ -4063,10 +4063,14 @@
         </div>
       `).join('');
     }
-    function printReportText() {
+    function printReportLines() {
       const personId = byId('printReportPerson')?.value;
-      if (personId) return employeeReportText(personId);
-      return projectReportText(byId('printReportProject').value);
+      if (personId) return employeeReportLines(personId);
+      return projectReportLines(byId('printReportProject').value);
+    }
+    function payrollReportHtml(lines, separator = '\n') {
+      return lines.map(line => typeof line === 'string'
+        ? escapeHtml(line) : `<strong><u>${escapeHtml(line.company)}</u></strong>`).join(separator);
     }
     function reportMonth() {
       return byId('printReportMonth')?.value || today().slice(0, 7);
@@ -4075,33 +4079,33 @@
       const month = reportMonth();
       return { from: monthStart(month), to: `${month}-${String(monthDayCount(month)).padStart(2, '0')}`, ...extra };
     }
-    function employeeReportText(personId) {
+    function employeeReportLines(personId) {
       const person = getPerson(personId);
-      if (!person) return 'Выберите сотрудника.';
+      if (!person) return ['Выберите сотрудника.'];
       const rows = payrollRows(monthFilter({ personId: person.id }));
       const byProject = aggregatePayrollByProject(rows);
+      if (!byProject.length) return ['Нет начислений за выбранный месяц.'];
       const totals = rows.reduce((acc, row) => {
         acc.hours += row.hours;
         acc.payroll += row.payroll;
         return acc;
       }, { hours: 0, payroll: 0 });
-      const company = person.legalEntity || 'V&V';
+      const company = { company: person.legalEntity || 'V&V' };
       const owner = accountOwnerName(person).toUpperCase();
       const currencyText = currencyWord(person.currency);
-      const lines = [
-        person.name.toUpperCase(),
-        monthName(monthStart(reportMonth())),
-        company
-      ];
-      byProject.forEach(row => {
-        lines.push('', row.projectName.toUpperCase(), `${formatHours(row.hours)}*${formatRate(person.rate)} = ${formatAmount(row.payroll)} ${currencyText}`.trim());
+      const month = monthName(monthStart(reportMonth()));
+      const calculate = row => `${formatHours(row.hours)}*${formatRate(person.rate)} = ${formatAmount(row.payroll)} ${currencyText}`.trim();
+      const lines = byProject.flatMap((row, index) => {
+        return [...(index ? [''] : []), (row.projectName || 'Объект не указан').toUpperCase(),
+          ...(index ? [] : [month, company]), '', calculate(row)];
       });
-      lines.push('', `ИТОГО: ${formatHours(totals.hours)}*${formatRate(person.rate)} = ${formatAmount(totals.payroll)} ${currencyText}`.trim(), '', owner, person.bankAccount || 'счет не указан');
-      return lines.join('\n');
+      if (byProject.length > 1) lines.push('', 'ИТОГО: ' + calculate(totals));
+      lines.push('', owner, person.bankAccount || 'счет не указан');
+      return lines;
     }
-    function projectReportText(projectId) {
+    function projectReportLines(projectId) {
       const project = getProject(projectId);
-      if (!project) return 'Выберите объект.';
+      if (!project) return ['Выберите объект.'];
       const rows = payrollRows(monthFilter({ projectId }));
       const byPerson = new Map();
       rows.forEach(row => {
@@ -4118,7 +4122,8 @@
       });
       const lines = [project.name.toUpperCase(), monthName(monthStart(reportMonth()))];
       Object.keys(groups).sort().forEach(entity => {
-        lines.push('', entity, '');
+        if (lines.length > 2 && lines.at(-1) !== '') lines.push('');
+        lines.push({ company: entity }, '');
         groups[entity].sort((a, b) => (a.person?.name || '').localeCompare(b.person?.name || '')).forEach(item => {
           const person = item.person;
           lines.push(`${formatHours(item.hours)}*${formatRate(item.rate)} = ${formatAmount(item.payroll)} ${currencyWord(item.currency)}`);
@@ -4128,7 +4133,8 @@
           lines.push('');
         });
       });
-      return lines.join('\n').trim();
+      if (lines.at(-1) === '') lines.pop();
+      return lines;
     }
     function currencyWord(currency) {
       return (currency || '').includes('€') ? 'euro' : (currency || '');
@@ -4149,24 +4155,30 @@
       return row.source === 'month' || row.source === 'timesheet' ? row.periodLabel : `${row.weekStart} - ${weekEnd(row.weekStart)}`;
     }
     function printEmployeeReport() {
-      const text = printReportText();
+      const html = payrollReportHtml(printReportLines());
       const popup = window.open('', '_blank');
       if (!popup) return alert('Браузер заблокировал окно печати');
-      popup.document.write(`<html><head><title>Карточка сотрудника</title><style>body{font-family:Arial,sans-serif;padding:24px;line-height:1.5;white-space:pre-wrap}</style></head><body>${escapeHtml(text)}</body></html>`);
+      popup.document.write(`<html><head><meta charset="utf-8"><title>Расчёт</title><style>body{font-family:Arial,sans-serif;padding:24px;line-height:1.5;white-space:pre-wrap}</style></head><body>${html}</body></html>`);
       popup.document.close();
       popup.focus();
       popup.print();
     }
     async function copyPayrollReport() {
-      const text = printReportText().trim();
-      if (!text || text.startsWith('Выберите')) {
+      const lines = printReportLines();
+      const text = lines.map(line => typeof line === 'string' ? line : line.company).join('\n').trim();
+      if (lines.length < 2) {
         alert('Сначала выберите сотрудника или объект');
         return;
       }
       let copied = false;
       if (navigator.clipboard && window.isSecureContext) {
         try {
-          await navigator.clipboard.writeText(text);
+          if (typeof ClipboardItem === 'function' && navigator.clipboard.write) {
+            await navigator.clipboard.write([new ClipboardItem({
+              'text/plain': new Blob([text], { type: 'text/plain' }),
+              'text/html': new Blob([payrollReportHtml(lines, '<br>')], { type: 'text/html' }),
+            })]);
+          } else await navigator.clipboard.writeText(text);
           copied = true;
         } catch (error) {
           copied = false;
