@@ -758,6 +758,8 @@
       align-items: end;
       margin: 14px 0 10px;
     }
+    .payroll-report-sources { margin-top: 12px; }
+    .payroll-report-sources ul { margin: 4px 0 0; padding-left: 20px; }
     .report-actions > div { min-width: 240px; }
     .payroll-print-layout {
       display: grid;
@@ -1823,6 +1825,7 @@
           </div>
           <div class="payroll-report-title">Готовый расчёт</div>
           <div class="report-box" id="employeeReportBox"></div>
+          <section class="payroll-report-sources" id="payrollReportSources" aria-label="Табели в расчёте" hidden></section>
           <div class="mobile-payroll-breakdown" id="mobilePayrollBreakdown"></div>
         </div>
       </div>
@@ -3099,9 +3102,24 @@
       const box = byId('employeeReportBox');
       if (!box) return;
       box.innerHTML = payrollReportHtml(printReportLines());
+      renderPayrollReportSources();
       const status = byId('copyPayrollStatus');
       if (status) status.textContent = '';
       renderMobilePayrollBreakdown();
+    }
+    function renderPayrollReportSources() {
+      const container = byId('payrollReportSources');
+      const personId = byId('printReportPerson').value;
+      const projectId = byId('printReportProject').value;
+      const rows = personId || projectId ? payrollRows(monthFilter(personId ? { personId } : { projectId })) : [];
+      const sources = [...new Map(rows.filter(row => row.sheetId).map(row => [row.sheetId, row])).values()];
+      const manualHours = rows.some(row => row.source === 'month');
+      container.hidden = !sources.length && !manualHours;
+      container.innerHTML = [
+        sources.length ? `<strong>Табели в расчёте</strong><ul>${sources.map(row =>
+          `<li><button type="button" class="entity-link" data-report-sheet="${escapeHtml(row.sheetId)}">${escapeHtml(row.projectName || 'Объект не указан')} · ${escapeHtml(row.periodLabel)}</button></li>`).join('')}</ul>` : '',
+        manualHours ? '<p class="small muted">В расчёте также есть часы, внесённые вручную в разделе «Часы за месяц».</p>' : '',
+      ].join('');
     }
     function settlementKey(month, projectId, personId) {
       return `${month}|${projectId}|${personId}`;
@@ -4234,7 +4252,7 @@
           if (!hours) return;
           const payroll = hours * num(person.rate);
           const revenue = hours * num(project?.billRate);
-          rows.push({ weekStart: date, periodLabel: monthDisplay(sheetMonth(sheet)), personId: person.id, personName: person.name, projectId: sheet.projectId, projectName: project?.name || '', hours, rate: person.rate, currency: person.currency, projectCurrency: project?.currency || person.currency, payroll, revenue, profit: revenue - payroll, source: 'timesheet' });
+          rows.push({ sheetId: sheet.id, weekStart: date, periodLabel: monthDisplay(sheetMonth(sheet)), personId: person.id, personName: person.name, projectId: sheet.projectId, projectName: project?.name || '', hours, rate: person.rate, currency: person.currency, projectCurrency: project?.currency || person.currency, payroll, revenue, profit: revenue - payroll, source: 'timesheet' });
         });
       });
       state.monthlyHours.forEach(item => {
@@ -5695,6 +5713,10 @@ ${worksheets}
     byId('printBtn').addEventListener('click', () => window.print());
     byId('printEmployeeReportBtn').addEventListener('click', printEmployeeReport);
     byId('copyPayrollReportBtn').addEventListener('click', copyPayrollReport);
+    byId('payrollReportSources').addEventListener('click', event => {
+      const link = event.target.closest('[data-report-sheet]');
+      if (link) openSheetForEditing(link.dataset.reportSheet);
+    });
     byId('printPersonSearch').addEventListener('input', () => selectBySearch('printPersonSearch', 'printReportPerson', peopleAlphabetically(), person => person.name));
     byId('printProjectSearch').addEventListener('input', () => selectBySearch('printProjectSearch', 'printReportProject', projectsAlphabetically(), project => project.name));
     byId('printReportMonth').addEventListener('change', renderEmployeeReport);
