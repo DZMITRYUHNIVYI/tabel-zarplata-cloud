@@ -6,48 +6,125 @@
 body{margin:0;color:#12262a;background:#f4f7f6;font:15px system-ui}
 main{max-width:1120px;margin:auto;padding:16px}
 header,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-header h1{margin-right:auto}button{font:inherit;border:1px solid #76968f;background:white;color:inherit;padding:8px 12px;border-radius:5px;cursor:pointer}
+header h1{margin-right:auto}button,select{font:inherit;border:1px solid #76968f;background:white;color:inherit;padding:8px 12px;border-radius:5px}button{cursor:pointer}
 button[aria-pressed=true],#login{background:#13634f;color:white}
 details,article{background:white;border:1px solid #cbd9d5;border-radius:6px;margin:12px 0;padding:12px}
 summary{cursor:pointer;font-weight:650}.table{overflow:auto;margin-top:8px}
 table{border-collapse:collapse;min-width:100%;font-size:13px;text-align:right}
 th,td{border-bottom:1px solid #e1e9e6;padding:6px;white-space:nowrap}
 th:first-child{text-align:left}th{background:#f0f5f3}p{overflow-wrap:anywhere}
+.sheet-table th[scope=row]{position:sticky;left:0;min-width:120px;max-width:170px;white-space:normal;overflow-wrap:anywhere}
+.sheet-table thead th:first-child{position:sticky;left:0}
+.sheet-table .weekend{background:#fff1df}
+.period-picker{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:16px 0}
+.period-picker select{max-width:100%}
+.monthly-summary td:first-child,.monthly-summary td:nth-child(2){text-align:left;white-space:normal;overflow-wrap:anywhere}
+.monthly-summary td:nth-child(2){min-width:95px}
+.monthly-summary td:last-child{font-weight:650}
+.monthly-summary ul{list-style:none;padding:0;margin:0}
+.monthly-summary li+li{margin-top:4px}
 [hidden]{display:none!important}
 </style></head>
 <body><main>
 <header><h1>Рабочий кабинет</h1><button id="logout" hidden>Выйти</button></header>
 <button id="login">Войти через Telegram</button><p id="status" role="status"></p>
 <nav id="tabs" aria-label="Разделы" hidden><button id="sheetsTab" aria-pressed="true">Табели</button><button id="mandatesTab" aria-pressed="false">Мандаты</button></nav>
-<section id="sheets" aria-label="Табели"></section><section id="mandates" aria-label="Мандаты" hidden></section>
+<section id="sheets" aria-label="Табели">
+  <div class="period-picker" id="periodPicker" hidden><label for="sheetMonth">Месяц и год</label><select id="sheetMonth"></select></div>
+  <div id="monthSheets"></div>
+  <article id="monthSummary" hidden></article>
+</section><section id="mandates" aria-label="Мандаты" hidden></section>
 </main><script>
 const el = id => document.getElementById(id);
 function node(tag, value) { const result = document.createElement(tag); result.textContent = value; return result; }
 const dateFormat = new Intl.DateTimeFormat('ru', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const number = new Intl.NumberFormat('ru');
+const alphabet = new Intl.Collator('ru', { sensitivity: 'base' });
+const monthDate = month => new Date(month + '-01T00:00:00Z');
+const monthLabel = month => dateFormat.format(monthDate(month));
+const sumHours = row => row.hours.reduce((sum, hours) => sum + hours, 0);
+const sheetsByMonth = new Map();
 const payments = { unpaid:'Не оплачен', paid:'Оплачен', disputed:'Оспаривается' };
 const invite = location.hash.startsWith('#invite=') ? location.hash.slice(8) : '';
 if (location.hash === '#denied') el('status').textContent = 'Telegram не подтвердил вход или владелец не предоставил доступ.';
 if (location.hash) history.replaceState(null, '', location.pathname);
 function fillSheet(sheet) {
   const detail = node('details', '');
-  detail.append(node('summary', sheet.project + ' · ' + dateFormat.format(new Date(sheet.month + '-01T00:00:00Z'))));
+  detail.append(node('summary', sheet.project));
   const wrap = node('div', ''); wrap.className = 'table';
+  wrap.tabIndex = 0;
+  wrap.setAttribute('aria-label', 'Табель · ' + sheet.project);
   const table = node('table', '');
+  table.className = 'sheet-table';
   const heading = table.createTHead().insertRow();
   heading.append(node('th', 'Сотрудник'));
   const days = new Date(Date.UTC(Number(sheet.month.slice(0,4)), Number(sheet.month.slice(5)), 0)).getUTCDate();
-  for (let day = 1; day <= days; day++) heading.append(node('th', day));
+  const firstDay = monthDate(sheet.month).getUTCDay();
+  const weekend = index => [0, 6].includes((firstDay + index) % 7);
+  for (let index = 0; index < days; index++) {
+    const cell = node('th', index + 1);
+    if (weekend(index)) cell.className = 'weekend';
+    heading.append(cell);
+  }
   heading.append(node('th', 'Итого'));
   const body = table.createTBody();
-  for (const employee of sheet.rows) {
+  for (const employee of [...sheet.rows].sort((a, b) => alphabet.compare(a.name, b.name))) {
     const row = body.insertRow();
-    row.append(node('th', employee.name));
-    for (const hours of employee.hours) row.append(node('td', hours ? number.format(hours) : '–'));
-    row.append(node('td', number.format(employee.hours.reduce((sum, hours) => sum + hours, 0))));
+    const name = node('th', employee.name); name.scope = 'row';
+    row.append(name);
+    employee.hours.forEach((hours, index) => {
+      const cell = node('td', hours ? number.format(hours) : '–');
+      if (weekend(index)) cell.className = 'weekend';
+      row.append(cell);
+    });
+    row.append(node('td', number.format(sumHours(employee))));
   }
   wrap.append(table); detail.append(wrap); return detail;
 }
+function summarizeMonth(sheets) {
+  const people = new Map();
+  for (const sheet of sheets) {
+    for (const row of sheet.rows) {
+      if (!people.has(row.personId)) people.set(row.personId, { name: row.name, total: 0, projects: new Map() });
+      const employee = people.get(row.personId);
+      const project = employee.projects.get(sheet.projectId) || { name: sheet.project, hours: 0 };
+      const hours = sumHours(row);
+      project.hours += hours;
+      employee.total += hours;
+      employee.projects.set(sheet.projectId, project);
+    }
+  }
+  return [...people.values()].sort((a, b) => alphabet.compare(a.name, b.name));
+}
+function renderSheetMonth() {
+  const month = el('sheetMonth').value;
+  const sheets = sheetsByMonth.get(month) || [];
+  el('monthSheets').replaceChildren(...sheets.map(fillSheet));
+  const summary = el('monthSummary');
+  summary.hidden = !sheets.length;
+  summary.replaceChildren();
+  if (!sheets.length) return;
+  const people = summarizeMonth(sheets);
+  const wrap = node('div', ''); wrap.className = 'table';
+  const table = node('table', ''); table.className = 'monthly-summary';
+  const heading = table.createTHead().insertRow();
+  heading.append(...['Сотрудник', 'Объекты', 'Итого, ч'].map(label => node('th', label)));
+  const body = table.createTBody();
+  for (const employee of people) {
+    const list = node('ul', '');
+    [...employee.projects.values()].sort((a, b) => alphabet.compare(a.name, b.name))
+      .forEach(project => list.append(node('li', project.name + ' · ' + number.format(project.hours) + ' ч')));
+    const projects = node('td', ''); projects.append(list);
+    body.insertRow().append(node('td', employee.name), projects, node('td', number.format(employee.total)));
+  }
+  const caption = node('h2', 'Сводка · ' + monthLabel(month));
+  if (!people.length) { summary.append(caption, node('p', 'Нет сотрудников за этот месяц.')); return; }
+  const footer = table.createTFoot().insertRow();
+  const totalLabel = node('th', 'Всего'); totalLabel.colSpan = 2;
+  footer.append(totalLabel, node('td', number.format(people.reduce((sum, employee) => sum + employee.total, 0))));
+  wrap.append(table); summary.append(caption, wrap);
+}
+el('sheetMonth').addEventListener('change', renderSheetMonth);
 function mandate(item) {
   const detail = node('details', '');
   detail.append(node('summary', [item.number, item.plate, item.city].filter(Boolean).join(' · ') || 'Мандат без номера'));
@@ -105,8 +182,16 @@ async function load() {
   const data = await response.json();
   el('login').hidden = true; el('logout').hidden = false;
   el('status').textContent = data.name + ' · Только просмотр';
-  el('sheets').replaceChildren(...data.sheets.map(fillSheet));
-  if (!data.sheets.length) el('sheets').append(node('p', 'Нет табелей по разрешённым объектам.'));
+  for (const sheet of data.sheets) {
+    if (!sheetsByMonth.has(sheet.month)) sheetsByMonth.set(sheet.month, []);
+    sheetsByMonth.get(sheet.month).push(sheet);
+  }
+  for (const sheets of sheetsByMonth.values()) sheets.sort((a, b) => alphabet.compare(a.project, b.project));
+  const months = [...sheetsByMonth.keys()].sort().reverse();
+  el('periodPicker').hidden = !months.length;
+  el('sheetMonth').replaceChildren(...months.map(month => new Option(monthLabel(month), month)));
+  if (months.length) renderSheetMonth();
+  else el('monthSheets').append(node('p', 'Нет табелей по разрешённым объектам.'));
   if (Array.isArray(data.mandates)) { legacyMandates = data.mandates; el('tabs').hidden = false; }
 }
 load().catch(() => { el('status').textContent = 'Не удалось открыть рабочий кабинет.'; });

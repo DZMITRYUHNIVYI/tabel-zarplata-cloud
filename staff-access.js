@@ -142,8 +142,8 @@ function staffData(state, grant) {
     const month = String(sheet.month || sheet.weekStart || '').slice(0, 7);
     if (!projects.has(sheet.projectId) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return [];
     const days = new Date(Number(month.slice(0, 4)), Number(month.slice(5)), 0).getDate();
-    return [{ month, project: projects.get(sheet.projectId), rows: (sheet.entries || []).filter(row => people.has(row.personId))
-      .map(row => ({ name: people.get(row.personId), hours: Array.from({ length: days }, (_, day) => {
+    return [{ month, projectId: sheet.projectId, project: projects.get(sheet.projectId), rows: (sheet.entries || []).filter(row => people.has(row.personId))
+      .map(row => ({ personId: row.personId, name: people.get(row.personId), hours: Array.from({ length: days }, (_, day) => {
         const hours = Number(row.hours?.[day]);
         return Number.isFinite(hours) && hours > 0 && hours <= 24 ? hours : 0;
       }) })) }];
