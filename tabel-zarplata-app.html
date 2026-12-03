@@ -3500,6 +3500,28 @@
       }
       if (isTimesheet) {
         renderReviewHours();
+        if (item.status !== 'applied') {
+          byId('reviewHoursEditor').insertAdjacentHTML('afterend', `<details class="review-roster-picker">
+            <summary>Создать объект</summary>
+            <form data-review-create="project" class="form-grid">
+              <label>Название объекта<input name="name" required maxlength="200"></label>
+              <label>Тариф объекта<input name="rate" type="number" min="0" step="0.01"></label>
+              <label>Заказчик<input name="client" maxlength="200"></label>
+              <div><button type="submit">Создать и выбрать объект</button></div>
+              <p class="wide" role="status"></p>
+            </form></details>
+          <details class="review-roster-picker">
+            <summary>Создать сотрудника</summary>
+            <form data-review-create="person" class="form-grid">
+              <label>ФИО<input name="name" required maxlength="200"></label>
+              <label>Ставка, в час<input name="rate" type="number" min="0" step="0.01"></label>
+              <label>Юридическое лицо<select name="entity">${legalEntities.map(entity => `<option value="${escapeHtml(entity)}" ${entity === 'НЕ ОФОРМЛЕН' ? 'selected' : ''}>${escapeHtml(entity)}</option>`).join('')}</select></label>
+              <label>Месяц<select name="month" required></select></label>
+              <div><button type="submit">Создать и добавить в табель</button></div>
+              <p class="wide" role="status"></p>
+            </form></details>`);
+          refreshReviewCreateMonths();
+        }
         if (item.status === 'applied') {
           target.querySelector('h3').textContent = 'Сохранённая проверка табеля';
           target.querySelectorAll('.panel-body input, .panel-body textarea').forEach(field => { field.readOnly = true; });
@@ -3653,6 +3675,58 @@
       editor.innerHTML = `${attendance}<div class="toolbar" style="justify-content:flex-start;margin:12px 0"><input id="reviewAddMonth" type="month" aria-label="Добавить месяц" style="max-width:180px"><button type="button" onclick="addReviewMonth()">Добавить месяц</button></div>${sections || '<p>Добавьте месяц и сотрудников для сверки.</p>'}`;
       editor.insertAdjacentHTML('beforeend', '<p><strong>Всего: <span data-review-grand-total></span></strong></p>');
       refreshReviewTotals();
+      refreshReviewCreateMonths();
+    }
+    function refreshReviewCreateMonths() {
+      const select = byId('inboxReviewPanel').querySelector('[data-review-create="person"] [name="month"]');
+      if (!select) return;
+      const previous = select.value;
+      const months = Object.keys(reviewMonthEntries).sort();
+      select.replaceChildren(...months.map(month => new Option(monthDisplay(month), month)));
+      if (months.includes(previous)) select.value = previous;
+    }
+    function createReviewEntity(form) {
+      const item = state.telegram?.inbox?.find(record => record.id === activeInboxReviewId);
+      if (item?.kind !== 'timesheet' || item.status === 'applied') return;
+      const fields = new FormData(form);
+      const name = String(fields.get('name') || '').trim();
+      const rate = Number(fields.get('rate') || 0);
+      const status = form.querySelector('[role="status"]');
+      if (!name || !Number.isFinite(rate) || rate < 0) { status.textContent = 'Проверьте название и ставку.'; return; }
+      if (form.dataset.reviewCreate === 'project') {
+        const duplicate = state.projects.filter(project => normalizedPersonName(project.name) === normalizedPersonName(name));
+        if (duplicate.length > 1) { status.textContent = 'Есть несколько объектов с таким названием. Выберите нужный в проверке.'; return; }
+        const project = duplicate[0] || { id: uid(), name, billRate: rate, currency: '€',
+          client: String(fields.get('client') || '').trim(), notes: '', completed: false };
+        if (!duplicate.length) { state.projects.push(project); saveState(); renderSelects(); }
+        const picker = byId('telegramReviewProject');
+        if (![...picker.options].some(option => option.value === project.id)) picker.add(new Option(project.name, project.id));
+        picker.value = project.id;
+        form.reset();
+        status.textContent = duplicate.length ? 'Существующий объект выбран.' : 'Объект создан и выбран.';
+        return;
+      }
+      const month = String(fields.get('month') || '');
+      const entity = String(fields.get('entity') || '');
+      if (!reviewMonthEntries[month] || !legalEntities.includes(entity)) { status.textContent = 'Выберите месяц и юрлицо.'; return; }
+      if (state.people.some(person => normalizedPersonName(person.name) === normalizedPersonName(name))) {
+        status.textContent = 'Такой сотрудник уже есть. Выберите его в списке сотрудников табеля.';
+        return;
+      }
+      if (!collectReviewHours(true)) return;
+      const person = { id: uid(), name, rate, currency: '€', legalEntity: entity, bankAccount: '',
+        accountOwnerType: 'self', accountOwnerName: '', notes: '' };
+      state.people.push(person);
+      const rows = reviewMonthEntries[month];
+      const unresolved = rows.filter(row => !row.personId && hrNameKey(row.sourceName || row.personName) === hrNameKey(name));
+      if (unresolved.length === 1) Object.assign(unresolved[0], { personId: person.id, personName: name });
+      else rows.push({ personId: person.id, personName: name, hours: [] });
+      saveState();
+      renderSelects();
+      form.reset();
+      renderReviewHours();
+      form.elements.month.value = month;
+      status.textContent = 'Сотрудник создан и добавлен в табель.';
     }
     function refreshReviewTotals() {
       const editor = byId('reviewHoursEditor');
@@ -5357,6 +5431,12 @@ ${worksheets}
     }
     byId('inboxReviewPanel').addEventListener('mousedown', event => {
       if (event.shiftKey && event.button === 0 && event.target.matches('[data-review-day]')) event.preventDefault();
+    });
+    byId('inboxReviewPanel').addEventListener('submit', event => {
+      const form = event.target.closest('[data-review-create]');
+      if (!form) return;
+      event.preventDefault();
+      createReviewEntity(form);
     });
     byId('inboxReviewPanel').addEventListener('click', event => {
       const addRoster = event.target.closest('[data-add-review-roster]');
