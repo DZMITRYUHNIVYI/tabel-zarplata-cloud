@@ -1644,6 +1644,7 @@
             <div class="toolbar" style="margin-top:10px">
               <span class="footer-note" id="timesheetSaveStatus" style="margin-right:auto">Изменения сохраняются автоматически.</span>
               <button id="exportCurrentSheetBtn">Excel табеля</button>
+              <button id="previewCurrentSheetBtn">Печатная форма</button>
               <button class="good" id="saveTimesheetBtn">Сохранить табель</button>
             </div>
             <section id="sheetRelatedDocuments" style="margin-top:16px" hidden></section>
@@ -1915,6 +1916,12 @@
       </div>
     </section>
   </main>
+  <dialog id="sheetPrintPreview" aria-label="Печатная форма табеля" style="width:min(1450px,96vw);max-height:90vh;border:1px solid #cddcda;border-radius:8px">
+    <button id="copySheetPreviewBtn" type="button">Копировать в Excel</button>
+    <form method="dialog" style="display:inline"><button>Закрыть</button></form>
+    <span id="sheetPreviewStatus" role="status"></span>
+    <div id="sheetPreviewTable" style="overflow:auto;margin-top:12px"></div>
+  </dialog>
   <dialog id="entityDetails" aria-labelledby="entityTitle" style="width:min(720px,calc(100% - 24px));max-height:85vh;border:1px solid #cddcda;border-radius:8px;padding:0">
     <div class="panel-head"><h2 id="entityTitle"></h2><form method="dialog"><button>Закрыть</button></form></div>
     <div class="panel-body" id="entityContents"></div>
@@ -2814,6 +2821,7 @@
       byId('copyPrevWeekBtn').disabled = !sheet;
       byId('saveTimesheetBtn').disabled = !sheet;
       byId('exportCurrentSheetBtn').disabled = !sheet;
+      byId('previewCurrentSheetBtn').disabled = !sheet;
       byId('newSheetBtn').disabled = creatingSheet;
       byId('cancelNewSheetBtn').hidden = !creatingSheet;
       byId('sheetSettingsTitle').textContent = sheet ? 'Настройки табеля' : 'Настройки нового табеля';
@@ -5242,6 +5250,58 @@ ${worksheets}
     function safeFileName(value) {
       return String(value || 'report').replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, '-');
     }
+    function showCurrentSheetPreview() {
+      const sheet = getSheet(activeSheetId);
+      if (!sheet) return;
+      const month = sheetMonth(sheet);
+      const days = monthDayLabels(month);
+      const title = [getProject(sheet.projectId)?.name || 'Табель', monthDisplay(month)].join(' · ');
+      const cell = (value, color = '', span = 1, tag = 'td') =>
+        `<${tag} colspan="${span}" style="border:1px solid #475456;padding:3px;text-align:center;white-space:nowrap;background:${color || '#fff'}">${escapeHtml(String(value))}</${tag}>`;
+      const header = ['№', 'Imię, Nazwisko', ...days, 'W sumie, godziny', 'Stawka', 'Suma'];
+      let totalHours = 0;
+      let totalPay = 0;
+      const number = value => String(Math.round(value * 10000) / 10000).replace('.', ',');
+      const rows = sheet.entries.map((entry, rowIndex) => {
+        const person = getPerson(entry.personId);
+        const hours = days.map((_, index) => num(entry.hours?.[index]));
+        const sum = hours.reduce((a, b) => a + b, 0);
+        const rate = num(person?.rate);
+        totalHours += sum;
+        totalPay += sum * rate;
+        return `<tr>${cell(rowIndex + 1)}${cell(person?.name || '')}${hours.map((value, index) => cell(value ? number(value) : '', isWeekendDay(month, index) ? '#d3d9db' : '')).join('')}${cell(number(sum))}${cell(number(rate), '#b9e5f1')}${cell(number(sum * rate))}</tr>`;
+      }).join('');
+      byId('sheetPreviewTable').innerHTML = `<table style="border-collapse:collapse;font-size:12px;width:100%"><thead><tr>${cell(title, '#eef4f3', header.length, 'th')}</tr><tr>${header.map((label, index) => cell(label, index >= 2 && index < days.length + 2 && isWeekendDay(month, index - 2) ? '#d3d9db' : '#eef4f3', 1, 'th')).join('')}</tr></thead><tbody>${rows}</tbody><tfoot><tr>${cell('Итого', '', days.length + 2)}${cell(number(totalHours), '#fff098')}${cell('')}${cell(number(totalPay), '#fff098')}</tr></tfoot></table>`;
+      byId('sheetPreviewStatus').textContent = '';
+      byId('sheetPrintPreview').showModal();
+    }
+    async function copyCurrentSheetPreview() {
+      const table = byId('sheetPreviewTable').querySelector('table');
+      if (!table) return;
+      const plain = Array.from(table.rows, row => Array.from(row.cells, cell =>
+        [cell.textContent.replace(/[\t\r\n]/g, ' '), ...Array(cell.colSpan - 1).fill('')].join('\t')
+      ).join('\t')).join('\r\n');
+      try {
+        if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) throw new Error();
+        await navigator.clipboard.write([new ClipboardItem({
+          'text/html': new Blob([table.outerHTML], { type: 'text/html' }),
+          'text/plain': new Blob([plain], { type: 'text/plain' })
+        })]);
+      } catch {
+        try {
+          await navigator.clipboard.writeText(plain);
+        } catch {
+          const selection = window.getSelection();
+          const range = document.createRange();
+          range.selectNode(table);
+          selection.removeAllRanges();
+          selection.addRange(range);
+          byId('sheetPreviewStatus').textContent = 'Таблица выделена. Нажмите Ctrl+C.';
+          return;
+        }
+      }
+      byId('sheetPreviewStatus').textContent = 'Скопировано. Вставьте в Excel.';
+    }
     function exportCurrentTimesheetExcel() {
       const sheet = getSheet(activeSheetId);
       if (!sheet) return alert('Сначала выберите табель.');
@@ -5623,6 +5683,8 @@ ${worksheets}
     byId('saveSheetMetaBtn').addEventListener('click', saveSheetMeta);
     byId('saveTimesheetBtn').addEventListener('click', saveTimesheet);
     byId('exportCurrentSheetBtn').addEventListener('click', exportCurrentTimesheetExcel);
+    byId('previewCurrentSheetBtn').addEventListener('click', showCurrentSheetPreview);
+    byId('copySheetPreviewBtn').addEventListener('click', copyCurrentSheetPreview);
     byId('exportPeopleByProjectBtn').addEventListener('click', exportPeopleByProjectExcel);
     byId('exportActiveRosterBtn').addEventListener('click', exportActiveRosterExcel);
     byId('hrEntity').replaceChildren(...legalEntities.map(entity => new Option(entity, entity)));
