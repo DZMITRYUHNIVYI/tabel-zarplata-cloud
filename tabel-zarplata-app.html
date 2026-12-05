@@ -2207,6 +2207,16 @@
       handlingCloudConflict = false;
       if (preserveReview) {
         const editor = byId('reviewHoursEditor');
+        const refreshOptions = (select, records) => {
+          if (!select) return;
+          const currentId = select.value;
+          const placeholder = select.querySelector('option[value=""]')?.textContent || 'Не указан';
+          select.replaceChildren(new Option(placeholder, ''), ...records.map(record => new Option(record.name, record.id)));
+          select.value = records.some(record => record.id === currentId) ? currentId : '';
+        };
+        const roster = peopleAlphabetically();
+        editor.querySelectorAll('[data-review-person]').forEach(select => refreshOptions(select, roster));
+        refreshOptions(byId('telegramReviewProject'), state.projects);
         let notice = byId('reviewSaveConflict');
         if (!notice) {
           notice = document.createElement('p');
@@ -3731,9 +3741,14 @@
         const index = Number(row.dataset.row);
         const entry = reviewMonthEntries[month]?.[index];
         if (!entry) return false;
-        entry.personId = row.querySelector('[data-review-person]')?.value || '';
+        const picker = row.querySelector('[data-review-person]');
+        entry.personId = picker?.value || '';
         const person = getPerson(entry.personId);
-        if (!person && !allowUnassigned) { alert('Выберите сотрудника в каждой строке.'); return false; }
+        if (!person && !allowUnassigned) {
+          alert(`${monthDisplay(month)}, строка ${index + 1}${entry.sourceName ? ` (${entry.sourceName})` : ''}: выберите сотрудника из актуального списка.`);
+          picker?.focus();
+          return false;
+        }
         if (person) entry.personName = person.name;
         const inputs = [...row.querySelectorAll('[data-review-day]')];
         if (inputs.some(input => parseHourCell(input.value) === null)) {
