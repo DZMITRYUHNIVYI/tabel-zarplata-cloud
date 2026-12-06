@@ -1706,7 +1706,18 @@
       <div class="panel">
         <div class="panel-head">
           <h2>Объекты по дням</h2>
-          <div style="min-width:180px"><label>Месяц</label><input id="objectDaysMonth" type="month"></div>
+          <div class="toolbar">
+            <div><label for="objectDaysMonth">Месяц</label><input id="objectDaysMonth" type="month"></div>
+            <div><label for="objectDaysActivity">Показать объекты</label>
+              <select id="objectDaysActivity">
+                <option value="active">С часами за выбранный месяц</option>
+                <option value="all">Все объекты</option>
+                <option value="1">Без часов за выбранный месяц</option>
+                <option value="2">Без часов за выбранный и предыдущий месяц</option>
+                <option value="3">Без часов за выбранный и два предыдущих месяца</option>
+              </select>
+            </div>
+          </div>
         </div>
         <div class="panel-body">
           <div class="footer-note" style="margin:0 0 8px">Желтый цвет: счет выставлен. Зеленый: счет оплачен. Протяните мышью по числовым ячейкам — сумма выделения появится снизу справа.</div>
@@ -2587,10 +2598,29 @@
       const weekRanges = monthWeekRanges(month);
       const allDayTotals = Array(monthDayCount(month)).fill(0);
       const allWeekTotals = Array(weekRanges.length).fill(0);
-      const rows = state.projects.filter(project => !project.completed).map(project => {
+      const activity = byId('objectDaysActivity').value;
+      const [year, monthNumber] = month.split('-').map(Number);
+      const windowMonths = new Set(Array.from({ length: Number(activity) || 1 }, (_, offset) => {
+        const date = new Date(Date.UTC(year, monthNumber - 1 - offset, 1));
+        return date.toISOString().slice(0, 7);
+      }));
+      const activeProjects = new Set();
+      const currentSheets = new Map();
+      for (const sheet of state.timesheets) {
+        const period = sheetMonth(sheet);
+        if (period === month) {
+          if (!currentSheets.has(sheet.projectId)) currentSheets.set(sheet.projectId, []);
+          currentSheets.get(sheet.projectId).push(sheet);
+        }
+        if (windowMonths.has(period) && sheet.entries.some(entry => entry.hours.some(hours => num(hours) > 0))) {
+          activeProjects.add(sheet.projectId);
+        }
+      }
+      const rows = state.projects.filter(project => activity === 'all' ||
+        activeProjects.has(project.id) === (activity === 'active')).map(project => {
         const dayHours = Array(monthDayCount(month)).fill(0);
-        state.timesheets.filter(sheet => sheet.projectId === project.id && sheetMonth(sheet) === month).forEach(sheet => {
-          sheet.entries.forEach(entry => entry.hours.forEach((hours, index) => dayHours[index] += num(hours)));
+        (currentSheets.get(project.id) || []).forEach(sheet => {
+          sheet.entries.forEach(entry => entry.hours.slice(0, dayHours.length).forEach((hours, index) => dayHours[index] += num(hours)));
         });
         dayHours.forEach((hours, index) => allDayTotals[index] += hours);
         const dayCells = dayHours.map((hours, index) => {
@@ -5941,6 +5971,7 @@ ${worksheets}
       renderEmployeeReport();
     });
     byId('objectDaysMonth').addEventListener('change', renderObjectDays);
+    byId('objectDaysActivity').addEventListener('change', renderObjectDays);
     byId('payrollSearch').addEventListener('input', () => {
       selectBySearch('payrollSearch', 'payrollPerson', peopleAlphabetically(), person => person.name);
       renderPayroll();
