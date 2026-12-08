@@ -3058,8 +3058,18 @@
         if (sunday) sunday.setDate(sunday.getDate() + 6);
         const label = number ? `Неделя ${number}${monday ? ' · ' + shortDate(monday) + '–' + shortDate(sunday) : ''}` : 'Неделя не указана';
         return `<details data-document-week="${escapeHtml(key)}"><summary>${escapeHtml(label)} · ${files.length}</summary><ul>${files.map(({ item, first, last }) =>
-          `<li><a target="_blank" rel="noopener" href="${origin}/api/telegram/source/${encodeURIComponent(item.id)}">${escapeHtml(item.source.fileName || 'Оригинал табеля')}</a>${first ? ' · ' + escapeHtml(first === last ? first : first + ' — ' + last) : ''}</li>`).join('')}</ul></details>`;
+          `<li><a target="_blank" rel="noopener" href="${origin}/api/telegram/source/${encodeURIComponent(item.id)}">${escapeHtml(item.source.fileName || 'Оригинал табеля')}</a>${first ? ' · ' + escapeHtml(first === last ? first : first + ' — ' + last) : ''} <button type="button" onclick="copyTimesheetFileLink(this)">Копировать ссылку</button><span role="status"></span></li>`).join('')}</ul></details>`;
       }).join('') : '<p class="muted">Связанных файлов нет</p>'}`;
+    }
+    async function copyTimesheetFileLink(button) {
+      const link = button.closest('li')?.querySelector('a');
+      if (!link) return;
+      try {
+        await navigator.clipboard.writeText(link.href);
+        button.nextElementSibling.textContent = ' Скопировано';
+      } catch {
+        button.nextElementSibling.textContent = ' Не удалось скопировать ссылку.';
+      }
     }
     function renderHours() {
       const sheet = getSheet(activeSheetId);
