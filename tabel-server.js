@@ -1361,7 +1361,12 @@ async function refreshTelegramWebhookStatus() {
   }
 }
 
+let stateMaintenance = false;
 const server = http.createServer(async (req, res) => {
+  if (stateMaintenance) {
+    const health = req.method === 'GET' && ['/health', '/api/health'].includes(req.url);
+    return send(res, health ? 200 : 503, JSON.stringify({ ok: false, maintenance: true }), 'application/json; charset=utf-8');
+  }
   try {
     const url = new URL(req.url, `http://${req.headers.host}`);
     if (req.method === 'OPTIONS') return send(res, 204, '');
@@ -1649,6 +1654,14 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, HOST, () => {
   console.log(`Tabel app server: http://localhost:${PORT}/tabel-zarplata-app.html`);
+  if (fs.existsSync(STATE_FILE)) {
+    try { readJson(STATE_FILE); }
+    catch {
+      stateMaintenance = true;
+      console.error('Cannot read working state. Maintenance mode: no data writes or Telegram processing.');
+      return;
+    }
+  }
   recoverPendingAiProcessing();
   void registerTelegramWebhook();
 });
