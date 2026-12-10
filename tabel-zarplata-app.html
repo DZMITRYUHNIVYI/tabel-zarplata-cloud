@@ -4867,10 +4867,34 @@
             : entityButton('project', sheet.projectId, getProject(sheet.projectId)?.name || 'Объект');
           return [escapeHtml(monthDisplay(sheetMonth(sheet))), related, formatHours(hours), `<button type="button" data-detail-sheet="${escapeHtml(sheet.id)}">Открыть табель</button>`];
         });
-      byId('entityContents').innerHTML = table(['Месяц', projectMode ? 'Сотрудники' : 'Объект', 'Часы', ''], rows, 'Связанных табелей нет');
+      byId('entityContents').innerHTML = `<form class="toolbar" data-rename-project="${escapeHtml(id)}" style="margin-bottom:12px">
+        <div><label for="renameProjectName">Название объекта</label><input id="renameProjectName" name="projectName" value="${escapeHtml(entity.name)}" required></div>
+        <button type="submit">Переименовать</button><span role="status"></span>
+      </form>` + table(['Месяц', 'Сотрудники', 'Часы', ''], rows, 'Связанных табелей нет');
       if (!dialog.open) dialog.showModal();
       byId('entityContents').scrollTop = 0;
     }
+    byId('entityContents').addEventListener('submit', event => {
+      const form = event.target.closest('[data-rename-project]');
+      if (!form) return;
+      event.preventDefault();
+      const project = getProject(form.dataset.renameProject);
+      if (!project) return;
+      const field = form.elements.projectName;
+      const name = field.value.trim();
+      const key = value => String(value || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('ru-RU');
+      const status = form.querySelector('[role="status"]');
+      if (!name || state.projects.some(other => other.id !== project.id && key(other.name) === key(name))) {
+        status.textContent = name ? 'Объект с таким названием уже есть.' : 'Введите название объекта.';
+        field.focus();
+        return;
+      }
+      if (project.name === name) return;
+      project.name = name;
+      byId('entityTitle').textContent = name;
+      render();
+      status.textContent = 'Название обновлено.';
+    });
     document.addEventListener('click', event => {
       const entity = event.target.closest?.('[data-detail-kind]');
       if (entity) showEntityDetails(entity.dataset.detailKind, entity.dataset.detailId);
