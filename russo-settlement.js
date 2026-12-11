@@ -78,8 +78,8 @@ function planRussoSettlement(state, message) {
       (state.expenses || []).some(row => row.personId === person.id && row.paymentSource === 'employee' &&
         row.status !== 'reimbursed' && months.includes(row.reimbursementMonth))) return review('В периоде есть авансы или компенсации.');
   const rows = [...targets.values()];
-  const existing = new Set((state.settlements || []).filter(row => row.personId === person.id).map(row => row.month + '|' + row.projectId));
-  const paid = rows.filter(row => existing.has(row.month + '|' + row.projectId)).length;
+  const existing = new Set((state.settlements || []).filter(row => row.personId === person.id).map(row => row.month));
+  const paid = rows.filter(row => existing.has(row.month)).length;
   if (paid === rows.length) return { status: 'duplicate', reason: 'Все выплаты по расчёту уже отмечены.' };
   if (paid) return review('Часть выплат уже отмечена. Сверьте остаток вручную.');
   return { status: 'applied', reason: 'Выплата отмечена после сверки расчёта.', rows };

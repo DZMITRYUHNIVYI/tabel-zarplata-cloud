@@ -3285,14 +3285,13 @@
     function markPayrollReportPaid(personId) {
       const person = payrollReportPayments().find(item => item.id === personId);
       if (!person?.pending.length || person.needsReview) return;
-      const projects = person.pending.map(item => item.projectName).join(', ');
-      if (!confirm(`Отметить выплату: ${person.name} · ${monthDisplay(reportMonth())}\n${projects}\n\nПодтвердите, только если деньги уже перечислены.`)) return;
+      if (!confirm(`Закрыть весь месяц по всем объектам: ${person.name} · ${monthDisplay(reportMonth())}?\n\nПодтвердите, только если сотрудник полностью рассчитан.`)) return;
       for (const { month, projectId } of person.pending) {
         state.settlements.push({ id: uid(), month, projectId, personId, paidAt: today(), settledAt: today() });
       }
       saveState();
       renderSettlements();
-      renderPayrollReportPayments();
+      renderEmployeeReport();
     }
     function settlementKey(month, projectId, personId) {
       return `${month}|${projectId}|${personId}`;
@@ -3397,8 +3396,8 @@
         advance.personId
         && advance.deductionMonth === month
       ).forEach(advance => addAdvanceDeduction(grouped, month, advance));
-      const settledKeys = new Set(state.settlements.map(item => settlementKey(item.month, item.projectId, item.personId)));
-      return [...grouped.values()].map(row => ({ ...row, settled: settledKeys.has(row.key) }))
+      const settledPeople = new Set(state.settlements.filter(item => item.month === month).map(item => item.personId));
+      return [...grouped.values()].map(row => ({ ...row, settled: settledPeople.has(row.personId) }))
         .sort((a, b) => a.projectName.localeCompare(b.projectName, 'ru') || a.personName.localeCompare(b.personName, 'ru'));
     }
     function settlementDetailHtml(item) {
@@ -4188,19 +4187,22 @@
       }
     }
     function toggleSettlement(month, projectId, personId) {
-      const index = state.settlements.findIndex(item =>
-        item.month === month && item.projectId === projectId && item.personId === personId
-      );
-      if (index >= 0) {
-        state.settlements.splice(index, 1);
+      const matches = item => item.month === month && item.personId === personId;
+      const previous = state.settlements.filter(matches);
+      const name = getPerson(personId)?.name || 'Сотрудник';
+      if (previous.length) {
+        if (!confirm(`Вернуть в долг весь месяц: ${name} · ${monthDisplay(month)}?`)) return;
+        const projects = new Set(previous.map(item => item.projectId));
+        state.settlements = state.settlements.filter(item => !matches(item));
         state.advances.filter(advance => advance.personId === personId
           && advance.deductionMonth === month
-          && advanceProjectId(advance) === projectId
+          && projects.has(advanceProjectId(advance))
         ).forEach(advance => {
           delete advance.deductedAt;
           advance.status = 'issued';
         });
       } else {
+        if (!confirm(`Отметить весь месяц выплаченным: ${name} · ${monthDisplay(month)}?`)) return;
         state.settlements.push({ id: uid(), month, projectId, personId, paidAt: today(), settledAt: today() });
         state.advances.filter(advance => advance.personId === personId
           && advance.deductionMonth === month
@@ -4212,7 +4214,7 @@
       }
       saveState();
       renderSettlements();
-      renderPayrollReportPayments();
+      renderEmployeeReport();
     }
     function renderMobilePayrollBreakdown() {
       const container = byId('mobilePayrollBreakdown');
