@@ -1802,6 +1802,7 @@
               <div class="check-list" id="printPeopleList"></div>
             </details><button type="button" id="clearPrintPeople" disabled>Снять выбор</button></div></div>
             <div><label>Быстрый поиск объекта</label><input id="printProjectSearch" placeholder="Начните вводить объект"><select id="printReportProject" style="margin-top:5px"></select></div>
+            <label class="check-row"><input id="printUnsettledOnly" type="checkbox"> Только нерассчитанные</label>
             <div class="payroll-mobile-actions">
               <button class="good" id="copyPayrollReportBtn">Копировать расчёт</button>
               <button id="printEmployeeReportBtn">Печать</button>
@@ -3213,7 +3214,7 @@
       if (!box) return;
       box.innerHTML = payrollReportHtml(printReportLines());
       const noHours = byId('payrollReportNoHours');
-      const hasHours = new Set(payrollReportRows().map(row => row.personId));
+      const hasHours = new Set(payrollReportRows(false).map(row => row.personId));
       const missing = peopleAlphabetically().filter(person => printPersonIds.has(person.id) && !hasHours.has(person.id));
       noHours.hidden = !missing.length;
       noHours.textContent = missing.length ? 'Без начислений за месяц: ' + missing.map(person => person.name).join(', ') : '';
@@ -3235,18 +3236,26 @@
         manualHours ? '<p class="small muted">В расчёте также есть часы, внесённые вручную в разделе «Часы за месяц».</p>' : '',
       ].join('');
     }
-    function payrollReportRows() {
+    function payrollReportRows(unsettledOnly = byId('printUnsettledOnly').checked) {
       const projectId = byId('printReportProject').value;
-      if (printPersonIds.size) return payrollRows(monthFilter()).filter(row => printPersonIds.has(row.personId));
-      return projectId ? payrollRows(monthFilter({ projectId })) : [];
+      const rows = printPersonIds.size ? payrollRows(monthFilter()).filter(row => printPersonIds.has(row.personId))
+        : projectId ? payrollRows(monthFilter({ projectId })) : [];
+      if (!unsettledOnly) return rows;
+      const month = reportMonth();
+      const pending = new Set(settlementRows(month).filter(row => !row.settled).map(row => row.key));
+      return rows.filter(row => pending.has(settlementKey(month, row.projectId, row.personId)));
     }
     function payrollReportPayments() {
       const reportRows = payrollReportRows();
       if (!reportRows.length) return [];
       const month = reportMonth();
       const settlements = new Map(settlementRows(month).map(row => [row.key, row]));
+      const unsettledOnly = byId('printUnsettledOnly').checked;
+      const visiblePeople = new Set(reportRows.map(row => row.personId));
+      const visibleRows = unsettledOnly ? payrollReportRows(false)
+        .filter(row => visiblePeople.has(row.personId)) : reportRows;
       const people = new Map();
-      for (const row of reportRows) {
+      for (const row of visibleRows) {
         const key = settlementKey(month, row.projectId, row.personId);
         const settlement = settlements.get(key);
         if (!settlement) continue;
@@ -4302,7 +4311,8 @@
     function projectReportLines(projectId) {
       const project = getProject(projectId);
       if (!project) return ['Выберите объект.'];
-      const rows = payrollRows(monthFilter({ projectId }));
+      const rows = payrollReportRows();
+      if (!rows.length && byId('printUnsettledOnly').checked) return ['Нет нерассчитанных сотрудников за выбранный месяц.'];
       const byPerson = new Map();
       rows.forEach(row => {
         const current = byPerson.get(row.personId) || { person: getPerson(row.personId), hours: 0, payroll: 0, rate: row.rate, currency: row.currency };
@@ -6025,6 +6035,7 @@ ${worksheets}
     });
     byId('printProjectSearch').addEventListener('input', () => selectBySearch('printProjectSearch', 'printReportProject', projectsAlphabetically(), project => project.name));
     byId('printReportMonth').addEventListener('change', () => { renderPayrollPersonPicker(); renderEmployeeReport(); });
+    byId('printUnsettledOnly').addEventListener('change', renderEmployeeReport);
     byId('printReportProject').addEventListener('change', () => {
       if (byId('printReportProject').value) {
         printPersonIds.clear();
