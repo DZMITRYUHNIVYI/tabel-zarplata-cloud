@@ -3278,13 +3278,22 @@
           `${person.total - person.pending.length} из ${person.total}`,
           printPersonIds.size > 1 ? `<button type="button" class="entity-link" data-copy-person-report="${escapeHtml(person.id)}">Копировать</button>` : '',
           !person.pending.length ? '<span class="status paid">Выплачено</span>' :
-            person.needsReview ? '<button type="button" class="entity-link" data-report-payment-review>Сверить во «Выплатах»</button>' :
+            person.needsReview ? `<div class="row-actions"><button type="button" class="entity-link" data-report-payment-review>Сверить во «Выплатах»</button><button type="button" data-report-paid-externally="${escapeHtml(person.id)}">Рассчитан вне программы</button></div>` :
               `<button type="button" class="good" data-report-paid="${escapeHtml(person.id)}">${person.pending.length < person.total ? 'Отметить остаток выплаченным' : 'Отметить выплаченным'}</button>`
         ]), '')}</table></div>` : '';
     }
-    function markPayrollReportPaid(personId) {
+    function markPayrollReportPaid(personId, external = false) {
       const person = payrollReportPayments().find(item => item.id === personId);
-      if (!person?.pending.length || person.needsReview) return;
+      if (!person?.pending.length || (person.needsReview && !external)) return;
+      const month = reportMonth();
+      if (external) {
+        if (!confirm(`Закрыть весь месяц по всем объектам: ${person.name} · ${monthDisplay(month)}?\n\nПодтвердите, только если сотрудник полностью рассчитан вне программы.`)) return;
+        state.settlements.push({ id: uid(), month, projectId: person.pending[0].projectId, personId, settledAt: today(), paidAt: today(), source: 'manual-external' });
+        saveState();
+        renderSettlements();
+        renderEmployeeReport();
+        return;
+      }
       if (!confirm(`Закрыть весь месяц по всем объектам: ${person.name} · ${monthDisplay(reportMonth())}?\n\nПодтвердите, только если сотрудник полностью рассчитан.`)) return;
       for (const { month, projectId } of person.pending) {
         state.settlements.push({ id: uid(), month, projectId, personId, paidAt: today(), settledAt: today() });
@@ -6013,6 +6022,8 @@ ${worksheets}
       if (copy && printPersonIds.has(copy.dataset.copyPersonReport)) return copyPayrollReport(copy.dataset.copyPersonReport, copy);
       const paid = event.target.closest('[data-report-paid]');
       if (paid) return markPayrollReportPaid(paid.dataset.reportPaid);
+      const external = event.target.closest('[data-report-paid-externally]');
+      if (external) return markPayrollReportPaid(external.dataset.reportPaidExternally, true);
       if (event.target.closest('[data-report-payment-review]')) {
         byId('settlementMonth').value = reportMonth();
         document.querySelector('button[data-view="settlements"]')?.click();
